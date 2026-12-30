@@ -27,6 +27,8 @@ export async function launchExtension(): Promise<{ browser: Browser; manager: Pa
   const browser = await puppeteer.launch({
     pipe: true,
     enableExtensions: [EXTENSION],
+    // Even a fresh profile saves to the Downloads folder of whoever runs the tests.
+    downloadBehavior: { policy: 'deny' },
     args: [
       '--host-resolver-rules=MAP * 127.0.0.1',
       // A CI runner has no user namespaces for Chrome's sandbox, so the browser
