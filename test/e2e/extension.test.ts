@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import type { Page } from 'puppeteer';
 import { test } from 'vitest';
 
-import { expectBlockedPage, launchExtension, visit, waitForEntries } from '../support/chrome';
+import {
+  block,
+  expectBlockedPage,
+  launchExtension,
+  visit,
+  waitForEntries,
+} from '../support/chrome';
 import { startSites } from '../support/sites';
 
 async function addDomain(manager: Page, domain: string): Promise<void> {
@@ -33,6 +39,9 @@ async function expectRecovery(manager: Page, button: string, reason: RegExp): Pr
   await manager.waitForSelector(button, { visible: true });
   assert.match(await manager.$eval('#enforcing', (node) => node.textContent), reason);
 }
+
+const hasFocus = (manager: Page, selector: string): Promise<boolean | undefined> =>
+  manager.evaluate((expected) => document.activeElement?.matches(expected), selector);
 
 test('the unpacked extension manages and enforces a blocklist in Chrome', async () => {
   const { browser, manager } = await launchExtension();
@@ -81,7 +90,7 @@ test('the unpacked extension manages and enforces a blocklist in Chrome', async 
 
 test('a change leaves the keyboard focus where it was made', async () => {
   const { manager } = await launchExtension();
-  await manager.type('#domain', 'blocked.test');
+  await manager.locator('#domain').fill('blocked.test');
 
   for (const { control, key, changed } of [
     { control: '#domain', key: 'Enter', changed: ':placeholder-shown' },
@@ -95,12 +104,14 @@ test('a change leaves the keyboard focus where it was made', async () => {
       {},
       `${control}${changed}:enabled`,
     );
-    const focused = await manager.evaluate(
-      (selector) => document.activeElement?.matches(selector),
-      control,
-    );
-    assert.ok(focused, `${control} lost the focus`);
+    assert.ok(await hasFocus(manager, control), `${control} lost the focus`);
   }
+
+  // Whoever has clicked elsewhere does not want the focus back when another page changes the list.
+  await manager.mouse.click(1, 1);
+  await block(manager, [{ domain: 'elsewhere.test', includeSubdomains: true }]);
+  await manager.waitForSelector('[data-domain]::-p-text(elsewhere.test)');
+  assert.ok(await hasFocus(manager, 'body'));
 });
 
 test('a report on one change raises no alarm about the next one', async () => {
@@ -113,19 +124,19 @@ test('a report on one change raises no alarm about the next one', async () => {
       new Promise<() => void>((held) => {
         void navigator.locks.request(lock, () => new Promise<void>(held));
       });
-    const toggle = async () => {
-      let button: HTMLButtonElement | null = null;
-      while (!(button = document.querySelector('[data-toggle]:enabled'))) {
+    const click = async (selector: string) => {
+      let control: HTMLElement | null = null;
+      while (!(control = document.querySelector(`${selector}:enabled`))) {
         await new Promise(requestAnimationFrame);
       }
-      button.click();
+      control.click();
     };
 
     // The first report has to wait for the rules, and the second change for the list.
     const releaseRules = await hold('rules');
-    await toggle();
+    await click('[data-scope]');
     const releaseEntries = await hold('entries');
-    await toggle();
+    await click('[data-toggle]');
     releaseRules();
     await navigator.locks.request('rules', () => undefined);
     await chrome.declarativeNetRequest.getDynamicRules();
@@ -134,7 +145,7 @@ test('a report on one change raises no alarm about the next one', async () => {
     return alert !== null;
   });
   assert.equal(alarmed, false);
-  await manager.waitForSelector('#enforcing::-p-text(enforcing 1)');
+  await manager.waitForSelector('#enforcing::-p-text(enforcing 0)');
 });
 
 test('the manager repairs damaged storage and concurrent tabs preserve every change', async () => {
@@ -143,15 +154,25 @@ test('the manager repairs damaged storage and concurrent tabs preserve every cha
   await manager.evaluateOnNewDocument(() => {
     const { local } = chrome.storage;
     const get = local.get.bind(local);
-    local.get = () => {
-      local.get = get;
-      return Promise.reject(new Error('simulated initial read failure'));
+    let failures = 0;
+    local.get = async () => {
+      if (failures === 2) return get();
+      // Slow enough for Chrome to take the focus from the hidden button.
+      for (let frame = 0; frame < 2; frame++) await new Promise(requestAnimationFrame);
+      document.title = `failed ${++failures}`;
+      throw new Error('simulated read failure');
     };
   });
   await manager.reload();
 
+  await manager.waitForFunction(() => document.title === 'failed 1');
   await expectRecovery(manager, '#retry-storage', /could not be loaded/);
-  await manager.locator('#retry-storage').click();
+  await manager.focus('#retry-storage');
+  await manager.keyboard.press('Enter');
+  await manager.waitForFunction(() => document.title === 'failed 2');
+  await expectRecovery(manager, '#retry-storage', /could not be loaded/);
+  assert.ok(await hasFocus(manager, '#retry-storage'));
+  await manager.keyboard.press('Enter');
   await addDomain(manager, 'stale.example');
   await manager.waitForSelector('#enforcing::-p-text(enforcing 1)');
 

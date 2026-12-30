@@ -118,7 +118,7 @@ test('the guard passes only the blocked hostname to the page', async () => {
   assert.deepEqual(redirects, ['m.youtube.com']);
 });
 
-test('an address does not outlive its event while the check goes on', async () => {
+test('a check that goes on does not hold on to its event and the address in it', async () => {
   const { promise: forever } = Promise.withResolvers<boolean>();
   const guard = createNavigationGuard({
     isBlocked: () => forever,
