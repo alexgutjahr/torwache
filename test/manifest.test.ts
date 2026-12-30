@@ -68,7 +68,7 @@ test("the Store icon uses Chrome's recommended 96px artwork area", () => {
 });
 
 test('the official website is the torwache domain', () => {
-  assert.equal(manifest.homepage_url, 'https://torwache.com/');
+  assert.equal(manifest.homepage_url, 'https://www.torwache.com/');
   assert.equal(pkg.homepage, manifest.homepage_url);
 });
 

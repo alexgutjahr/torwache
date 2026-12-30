@@ -3,7 +3,7 @@
   "version": "1.7.0",
   "private": true,
   "description": "A dead-simple website blocker for Chrome. No tracking, no syncing, no nonsense.",
-  "homepage": "https://torwache.com/",
+  "homepage": "https://www.torwache.com/",
   "type": "module",
   "scripts": {
     "predev": "npm run build:icons",
