@@ -3,7 +3,7 @@ import { defineBackground } from 'wxt/utils/define-background';
 
 import { blockedPageUrl } from '../lib/blocked-page';
 import { type Entry, findBlockerForHost, rulesBlock } from '../lib/domains';
-import { createNavigationGuard, type Navigation } from '../lib/navigation-guard';
+import { createNavigationGuard, type NavigationEnd } from '../lib/navigation-guard';
 import { readEntries, syncRules, watchEntries } from '../lib/store';
 
 /**
@@ -65,16 +65,14 @@ export default defineBackground(() => {
 
   browser.action.onClicked.addListener(() => void browser.runtime.openOptionsPage());
 
-  const navigationEnded = (navigation: Navigation): void =>
+  const navigationEnded = (navigation: NavigationEnd): void =>
     runNavigationCheck(navigationGuard.end(navigation));
   browser.webNavigation.onBeforeNavigate.addListener((navigation) =>
     runNavigationCheck(navigationGuard.begin(navigation)),
   );
   // Unfiltered, because nothing else tells that the blocked page itself arrived.
   browser.webNavigation.onCommitted.addListener(navigationEnded);
-  browser.webNavigation.onErrorOccurred.addListener((navigation) => {
-    if (navigation.error === 'net::ERR_BLOCKED_BY_CLIENT') navigationEnded(navigation);
-  });
+  browser.webNavigation.onErrorOccurred.addListener(navigationEnded);
   browser.tabs.onRemoved.addListener((tabId) => navigationGuard.forget(tabId));
 
   function runNavigationCheck(check: Promise<void>): void {
