@@ -20,19 +20,19 @@ interface FakeBrowserOptions {
 interface MutableBrowserSlice {
   storage: {
     local: {
-      get(key: string): Promise<Record<string, unknown>>;
-      set(items: Record<string, unknown>): Promise<void>;
-      remove(key: string): Promise<void>;
+      get: (key: string) => Promise<Record<string, unknown>>;
+      set: (items: Record<string, unknown>) => Promise<void>;
+      remove: (key: string) => Promise<void>;
     };
   };
   declarativeNetRequest: {
     MAX_NUMBER_OF_DYNAMIC_RULES: number;
     MAX_NUMBER_OF_REGEX_RULES: number;
-    getDynamicRules(): Promise<Browser.declarativeNetRequest.Rule[]>;
-    updateDynamicRules(change: {
+    getDynamicRules: () => Promise<Browser.declarativeNetRequest.Rule[]>;
+    updateDynamicRules: (change: {
       removeRuleIds?: number[];
       addRules?: Browser.declarativeNetRequest.Rule[];
-    }): Promise<void>;
+    }) => Promise<void>;
   };
 }
 

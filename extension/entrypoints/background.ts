@@ -4,27 +4,21 @@ import { defineBackground } from 'wxt/utils/define-background';
 
 import { blockedPageUrl } from '../lib/blocked-page';
 import { type Entry, findBlockerForHost, rulesBlockHost } from '../lib/domains';
-import { createNavigationGuard } from '../lib/navigation-guard';
+import { createNavigationGuard, type Navigation } from '../lib/navigation-guard';
 import {
   type EntryMutation,
+  failure,
   isSyncRequest,
-  type MutationErrorCode,
-  type MutationResponse,
-  mutationFailure,
-  mutationSuccess,
   parseMutationRequest,
-  type RuleErrorCode,
-  syncFailure,
-  syncSuccess,
+  success,
+  type WorkerResponse,
 } from '../lib/protocol';
 import {
-  ENTRIES_KEY,
-  entriesFromStorage,
   mutateEntries,
   RuleCapacityError,
   readEntries,
-  StoredEntriesError,
   syncRules,
+  watchEntries,
 } from '../lib/store';
 
 /**
@@ -90,19 +84,16 @@ export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(syncInBackground);
   browser.runtime.onStartup.addListener(syncInBackground);
 
-  browser.storage.onChanged.addListener((changes, area) => {
-    if (area !== 'local') return;
-    const changed = changes[ENTRIES_KEY];
-    if (!changed) return;
-    try {
-      cachedEntries = Promise.resolve(entriesFromStorage(changed.newValue));
-    } catch (error) {
+  watchEntries(
+    (entries) => {
+      cachedEntries = Promise.resolve(entries);
+      syncInBackground();
+    },
+    (error) => {
       cachedEntries = undefined;
       console.error('Could not read the updated blocklist.', error);
-      return;
-    }
-    syncInBackground();
-  });
+    },
+  );
 
   browser.action.onClicked.addListener(() => void browser.runtime.openOptionsPage());
 
@@ -117,20 +108,19 @@ export default defineBackground(() => {
 
     if (!isSyncRequest(message)) return false;
 
-    void scheduleRuleSync().then(
-      () => sendResponse(syncSuccess()),
-      (error: unknown) => sendResponse(syncFailure(ruleErrorCode(error))),
-    );
+    void handleSync().then(sendResponse);
     // Callback responses are supported by the declared Chrome 123 floor.
     return true;
   });
 
-  browser.webNavigation.onBeforeNavigate.addListener((details) => {
-    runNavigationCheck(navigationGuard.begin(details));
-  });
-  browser.webNavigation.onErrorOccurred.addListener((details) => {
-    if (details.error !== 'net::ERR_BLOCKED_BY_CLIENT') return;
-    runNavigationCheck(navigationGuard.checkError(details));
+  const navigationEnded = (navigation: Navigation): void =>
+    runNavigationCheck(navigationGuard.end(navigation));
+  browser.webNavigation.onBeforeNavigate.addListener((navigation) =>
+    runNavigationCheck(navigationGuard.begin(navigation)),
+  );
+  browser.webNavigation.onCommitted.addListener(navigationEnded);
+  browser.webNavigation.onErrorOccurred.addListener((navigation) => {
+    if (navigation.error === 'net::ERR_BLOCKED_BY_CLIENT') navigationEnded(navigation);
   });
   browser.tabs.onRemoved.addListener((tabId) => navigationGuard.forget(tabId));
 
@@ -142,29 +132,23 @@ export default defineBackground(() => {
     );
   }
 
-  function ruleErrorCode(error: unknown): RuleErrorCode {
-    return error instanceof RuleCapacityError ? error.code : 'rule-update';
-  }
-
-  function mutationErrorCode(error: unknown): MutationErrorCode {
-    return error instanceof StoredEntriesError ? 'stored-entries' : 'storage-update';
-  }
-
-  async function handleMutation(mutation: EntryMutation): Promise<MutationResponse> {
-    let entries: Entry[];
-    try {
-      entries = await scheduleMutation(mutation);
-    } catch (error) {
-      return mutationFailure(mutationErrorCode(error));
-    }
-
-    cachedEntries = Promise.resolve(entries);
+  async function handleSync(): Promise<WorkerResponse> {
     try {
       await scheduleRuleSync();
-      return mutationSuccess();
+      return success(null);
     } catch (error) {
-      return mutationSuccess(ruleErrorCode(error));
+      return success(error instanceof RuleCapacityError ? error.code : 'rule-update');
     }
+  }
+
+  async function handleMutation(mutation: EntryMutation): Promise<WorkerResponse> {
+    try {
+      cachedEntries = Promise.resolve(await scheduleMutation(mutation));
+    } catch (error) {
+      console.error('Could not save the blocklist.', error);
+      return failure();
+    }
+    return handleSync();
   }
 
   function runNavigationCheck(check: Promise<void>): void {

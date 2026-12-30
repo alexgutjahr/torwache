@@ -1,18 +1,12 @@
 {
-  "// ": "Node tooling and browser-driven tests.",
+  "// ": "Configuration, Node tooling, and tests.",
   "extends": "./tsconfig.extension.json",
   "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/tools.tsbuildinfo",
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "allowJs": true,
     "checkJs": true,
-    "types": ["node", "vitest/globals"]
+    "types": ["node"]
   },
-  "include": [
-    ".wxt/wxt.d.ts",
-    "tools/**/*.mjs",
-    "test/**/*.mjs",
-    "test/**/*.ts",
-    "vitest.config.ts",
-    "vitest.e2e.config.ts"
-  ]
+  "include": [".wxt/wxt.d.ts", "*.config.ts", "test/**/*.ts", "tools/**/*.mjs"]
 }

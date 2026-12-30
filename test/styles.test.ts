@@ -37,29 +37,16 @@ function contrast(first: string, second: string): number {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
-test('faint text meets WCAG AA on page and card backgrounds in both themes', () => {
-  const faint = themeColours('faint');
-  const backgrounds = [themeColours('bg'), themeColours('card')];
-
-  for (const theme of [0, 1] as const) {
-    for (const background of backgrounds) {
+test.each([
+  ['faint', 4.5],
+  ['off', 3],
+] as const)('%s reaches %d:1 on page and card backgrounds in both themes', (name, minimum) => {
+  const foreground = themeColours(name);
+  for (const background of [themeColours('bg'), themeColours('card')]) {
+    for (const theme of [0, 1] as const) {
       assert.ok(
-        contrast(faint[theme], background[theme]) >= 4.5,
-        `${faint[theme]} on ${background[theme]} must reach 4.5:1`,
-      );
-    }
-  }
-});
-
-test('inactive control strokes meet non-text contrast in both themes', () => {
-  const off = themeColours('off');
-  const backgrounds = [themeColours('bg'), themeColours('card')];
-
-  for (const theme of [0, 1] as const) {
-    for (const background of backgrounds) {
-      assert.ok(
-        contrast(off[theme], background[theme]) >= 3,
-        `${off[theme]} on ${background[theme]} must reach 3:1`,
+        contrast(foreground[theme], background[theme]) >= minimum,
+        `${foreground[theme]} on ${background[theme]} must reach ${minimum}:1`,
       );
     }
   }
