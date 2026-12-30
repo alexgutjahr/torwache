@@ -43,7 +43,7 @@ const alreadyAnimated = new Set<string>();
 let entries: readonly Entry[] = [];
 let loaded = false;
 let saving = false;
-/** What had the focus before it was disabled or replaced. */
+/** What has the focus, or had it until it was disabled, hidden, or replaced. */
 let focused: HTMLElement | undefined;
 
 const manifest = browser.runtime.getManifest();
@@ -86,6 +86,14 @@ form.addEventListener('submit', (event) => {
 input.addEventListener('input', () => {
   errorEl.textContent = '';
   input.removeAttribute('aria-invalid');
+});
+
+document.addEventListener('focusin', ({ target }) => {
+  if (target instanceof HTMLElement) focused = target;
+});
+// Whoever clicks beside the controls gives the focus up. A click on a control sets it again.
+document.addEventListener('pointerdown', () => {
+  focused = undefined;
 });
 
 function fail(message: string): void {
@@ -162,7 +170,7 @@ async function reportEnforcement(): Promise<void> {
     .then(() => browser.declarativeNetRequest.getDynamicRules())
     .catch(() => null);
   // The list may have become unreadable by now, and the way to recover has to stay.
-  // If it has changed, the report on the new list follows.
+  // If it has changed, a newer message follows.
   if (!loaded || entries !== reported) return;
   if (!rules) {
     return showStatus(
@@ -235,9 +243,6 @@ function themeFrom(value: string | undefined): Theme {
 }
 
 function render(): void {
-  const { activeElement, body } = document;
-  if (activeElement instanceof HTMLElement && activeElement !== body) focused = activeElement;
-
   const disabled = !loaded || saving;
   input.disabled = disabled;
   subsBox.disabled = disabled;
@@ -247,7 +252,7 @@ function render(): void {
   listEl.replaceChildren(...entries.map(renderRow));
   emptyEl.classList.toggle('hidden', !loaded || entries.length > 0);
   renderCounts();
-  if (!disabled) restoreFocus();
+  restoreFocus();
 }
 
 /** Gives the focus back to the same control, or to the input if its row is gone. */
@@ -256,7 +261,7 @@ function restoreFocus(): void {
   const control = key
     ? (listEl.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) ?? input)
     : focused;
-  focused = undefined;
+  // A control that is still disabled or hidden refuses, and the next render asks again.
   if (control !== document.activeElement) control?.focus();
 }
 

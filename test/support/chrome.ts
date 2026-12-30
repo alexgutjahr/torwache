@@ -90,7 +90,8 @@ export async function expectBlockedPage(page: Page, host: string): Promise<void>
   await page
     .waitForFunction(() => location.pathname.endsWith('/blocked.html'))
     .catch(() => assert.fail(`expected the blocked page for ${host}, got ${page.url()}`));
-  const { protocol, search } = new URL(page.url());
+  // Chrome 123 does not tell Puppeteer about every new address, but the tab knows its own.
+  const { protocol, search } = new URL(await page.evaluate(() => location.href));
   assert.equal(protocol, 'chrome-extension:');
   assert.equal(search, `?host=${host}`);
 }
