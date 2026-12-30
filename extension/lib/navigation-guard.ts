@@ -11,6 +11,9 @@ export interface NavigationEnd extends Navigation {
   error?: string;
 }
 
+/** All that is left of a navigation once its address is reduced to the host. */
+type HostOnly<T extends Navigation> = Omit<T, 'url'> & { host: string | null };
+
 /** What a tab shows. */
 interface Page {
   documentId: string;
@@ -40,7 +43,6 @@ const PATIENCE_MS = 1000;
  * Replaces every blocked site that a tab navigates to with the blocked page. The
  * user can have changed their mind in the meantime, so the guard counts what is
  * underway and only replaces a page at once if nothing newer can still do that.
- * Paths, queries, fragments, and credentials are never retained across a wait.
  */
 export function createNavigationGuard({ isBlocked, showBlockedPage }: GuardDependencies) {
   const tabs = new Map<number, Tab>();
@@ -51,10 +53,9 @@ export function createNavigationGuard({ isBlocked, showBlockedPage }: GuardDepen
     return tab;
   }
 
-  async function begin(navigation: Navigation): Promise<void> {
+  async function begin(navigation: HostOnly<Navigation>): Promise<void> {
     if (!isTopLevel(navigation)) return;
-    const { tabId, url } = navigation;
-    const host = hostOf(url);
+    const { tabId, host } = navigation;
     const tab = tabOf(tabId);
     const visit = { host };
     tab.underway++;
@@ -69,23 +70,27 @@ export function createNavigationGuard({ isBlocked, showBlockedPage }: GuardDepen
    * Chrome does not announce a server redirect as a navigation of its own, so the
    * page it brings is the first sight of a host that another one redirected to.
    */
-  async function end(navigation: NavigationEnd): Promise<void> {
+  async function end(navigation: HostOnly<NavigationEnd>): Promise<void> {
     if (!isTopLevel(navigation)) return;
-    const { tabId, url, documentId, error } = navigation;
+    const { tabId, host, documentId, error } = navigation;
     const tab = tabOf(tabId);
     const aborted = error === 'net::ERR_ABORTED';
-    // The open page is aborted, too, when it stops loading. That ends no navigation.
-    if (aborted && documentId === tab.page?.documentId) return;
+    // Chrome also reports that the open page stopped loading. That ends no navigation.
+    // Only an error page can be followed by another one with the same id.
+    if (error && documentId === tab.page?.documentId && (aborted || !tab.page.failed)) return;
 
     tab.underway = Math.max(tab.underway - 1, 0);
     if (aborted) return;
 
-    const page = { documentId, host: hostOf(url), failed: error !== undefined };
+    const page = { documentId, host, failed: error !== undefined };
     // The newest navigation got where it was headed, so nothing else is underway. That
     // corrects the count, because Chrome sometimes reports a cancelled navigation as
     // if only the open page had stopped loading.
-    if (page.host === tab.newest?.host) tab.underway = 0;
+    if (host === tab.newest?.host) tab.underway = 0;
     tab.page = page;
+    // Any other error can mean that an open page lost its connection. The guard does not
+    // recognise that page if Chrome has stopped this script since it opened.
+    if (error && error !== 'net::ERR_BLOCKED_BY_CLIENT') return;
     await replaceIfBlocked(tab, tabId, page);
   }
 
@@ -121,12 +126,20 @@ export function createNavigationGuard({ isBlocked, showBlockedPage }: GuardDepen
   }
 
   return {
-    begin,
-    end,
+    begin: (navigation: Navigation): Promise<void> => begin(withoutAddress(navigation)),
+    end: (navigation: NavigationEnd): Promise<void> => end(withoutAddress(navigation)),
     forget: (tabId: number): boolean => tabs.delete(tabId),
   };
 }
 
-function isTopLevel({ tabId, frameId }: Navigation): boolean {
+/**
+ * An async function holds on to its arguments until it is done. Paths, queries,
+ * fragments, and credentials must not wait there, so it only gets to see the host.
+ */
+function withoutAddress<T extends Navigation>({ url, ...navigation }: T): HostOnly<T> {
+  return { ...navigation, host: hostOf(url) };
+}
+
+function isTopLevel({ tabId, frameId }: HostOnly<Navigation>): boolean {
   return frameId === 0 && tabId >= 0;
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { createServer, type RequestListener } from 'node:http';
+import { createServer, type RequestListener, type ServerResponse } from 'node:http';
 import { onTestFinished } from 'vitest';
 
 /**
@@ -26,11 +26,24 @@ const REGISTER_WORKER = `<script>
     .then(() => { document.title = 'installed'; });
 </script>`;
 
+/** Pages that go on loading until someone asks for /break. */
+const unfinished = new Set<ServerResponse>();
+
 const respond: RequestListener = (request, response) => {
   const { pathname, searchParams } = new URL(request.url ?? '/', 'http://localhost');
   const to = searchParams.get('to') ?? '';
   if (pathname === '/redirect') return response.writeHead(302, { location: to }).end();
   if (pathname === '/nothing') return response.writeHead(204).end();
+  if (pathname === '/unfinished') {
+    unfinished.add(response);
+    return response
+      .writeHead(200, { 'content-type': 'text/html' })
+      .write('<title>unfinished</title>');
+  }
+  if (pathname === '/break') {
+    for (const page of unfinished) page.destroy();
+    unfinished.clear();
+  }
   if (pathname === '/worker.js') {
     return response.writeHead(200, { 'content-type': 'text/javascript' }).end(OFFLINE_WORKER);
   }

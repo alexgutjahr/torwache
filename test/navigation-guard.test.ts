@@ -10,6 +10,7 @@ import {
 
 const BLOCKED_PAGE = blockedPageUrl('youtube.com');
 const NO_DOCUMENT = '0'.repeat(32);
+const LOST_CONNECTION = 'net::ERR_INCOMPLETE_CHUNKED_ENCODING';
 const A_WHILE_MS = 5000;
 
 const navigation = (url: string, frameId = 0): Navigation => ({ tabId: 7, frameId, url });
@@ -117,6 +118,27 @@ test('the guard passes only the blocked hostname to the page', async () => {
   assert.deepEqual(redirects, ['m.youtube.com']);
 });
 
+test('an address does not outlive its event while the check goes on', async () => {
+  const { promise: forever } = Promise.withResolvers<boolean>();
+  const guard = createNavigationGuard({
+    isBlocked: () => forever,
+    showBlockedPage: () => forever,
+  });
+  const events = [guard.begin, guard.end].map((report) => {
+    const event = page('https://youtube.com/watch?v=private');
+    void report(event);
+    return new WeakRef(event);
+  });
+
+  await settle();
+  assert.ok(globalThis.gc);
+  globalThis.gc();
+  assert.deepEqual(
+    events.map((event) => event.deref()),
+    [undefined, undefined],
+  );
+});
+
 test('subframes and pages without a web host are ignored', async () => {
   const { begin, end, checked } = watchedGuard();
   await begin('https://youtube.com/embed', 2);
@@ -137,6 +159,29 @@ test('the end of a navigation is checked when the worker missed its beginning', 
   const { end, redirects } = watchedGuard();
   await end(page('https://youtube.com/'));
   assert.deepEqual(redirects, ['youtube.com']);
+});
+
+test('the end of a navigation is checked when the check at its beginning failed', async () => {
+  let readable = false;
+  const redirects: string[] = [];
+  const guard = createNavigationGuard({
+    isBlocked: async () => {
+      if (!readable) throw new Error('unreadable');
+      return true;
+    },
+    showBlockedPage: async (_tabId, host) => redirects.push(host),
+  });
+  await assert.rejects(guard.begin(navigation('https://youtube.com/')), /unreadable/);
+  readable = true;
+  void guard.end(errorPage('https://youtube.com/'));
+  await settle();
+  assert.deepEqual(redirects, ['youtube.com']);
+});
+
+test('a page from before its site was blocked may lose its connection', async () => {
+  const { end, checked } = watchedGuard();
+  await end({ ...page('https://youtube.com/'), error: LOST_CONNECTION });
+  assert.deepEqual(checked, []);
 });
 
 test('a navigation that brings no page leaves the open one alone', async () => {
@@ -235,15 +280,17 @@ test('an abandoned navigation counts when the newer one brings no page', async (
 });
 
 test('an open page that stops loading ends no navigation', async () => {
-  const { begin, end, open, redirects } = watchedGuard();
-  const opened = await open('https://example.com/');
-  await begin('https://short.example/abc');
-  await begin('https://example.org/');
-  await end({ ...opened, error: 'net::ERR_ABORTED' });
-  await end(errorPage('https://youtube.com/'));
-  await end(page('https://example.org/'));
-  await vi.advanceTimersByTimeAsync(A_WHILE_MS);
-  assert.deepEqual(redirects, []);
+  for (const error of ['net::ERR_ABORTED', LOST_CONNECTION]) {
+    const { begin, end, open, redirects } = watchedGuard();
+    const opened = await open('https://example.com/');
+    await begin('https://short.example/abc');
+    await begin('https://example.org/');
+    await end({ ...opened, error });
+    await end(errorPage('https://youtube.com/'));
+    await end(page('https://example.org/'));
+    await vi.advanceTimersByTimeAsync(A_WHILE_MS);
+    assert.deepEqual(redirects, []);
+  }
 });
 
 test('a navigation ends even if its error page keeps the document of the last one', async () => {
@@ -252,7 +299,7 @@ test('a navigation ends even if its error page keeps the document of the last on
   await begin(failed.url);
   await end(failed);
   await begin('https://short.example/abc');
-  await end({ ...failed, url: 'https://youtube.com/' });
+  await end({ ...errorPage('https://youtube.com/'), documentId: failed.documentId });
   assert.deepEqual(redirects, ['youtube.com']);
 });
 

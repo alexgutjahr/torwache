@@ -37,6 +37,27 @@ test('a blocked site stays closed however a navigation reaches it', async () => 
   await expectBlockedPage(cached, 'cached.localhost');
 });
 
+test('a page stays open when its site gets blocked, until it navigates', async () => {
+  const { browser, manager } = await launchExtension();
+  const at = await startSites();
+
+  const open = await browser.newPage();
+  const loaded = visit(open, at('blocked.test', '/unfinished'));
+  await open.waitForFunction(() => document.title === 'unfinished');
+  await block(manager, [{ domain: 'blocked.test', includeSubdomains: true }]);
+
+  // Chrome reports a lost connection the way it reports a navigation that failed.
+  const other = await browser.newPage();
+  await visit(other, at('safe.test', '/break'));
+  await loaded;
+  await visit(other, at('blocked.test'));
+  await expectBlockedPage(other, 'blocked.test');
+  assert.equal(await open.title(), 'unfinished');
+
+  await visit(open, open.url());
+  await expectBlockedPage(open, 'blocked.test');
+});
+
 test('the way back leads out of the blocked page', async () => {
   const { browser, manager } = await launchExtension();
   const at = await startSites();
