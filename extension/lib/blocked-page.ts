@@ -10,6 +10,10 @@ export function blockedPageUrl(blockedHost: string): string {
   return host ? `${page}?${PARAM}=${encodeURIComponent(host)}` : page;
 }
 
+export function isBlockedPage(url: string): boolean {
+  return url.startsWith(browser.runtime.getURL(PAGE));
+}
+
 export function blockedHostFrom(search: string): string {
   return canonicalHost(new URLSearchParams(search).get(PARAM) ?? '');
 }

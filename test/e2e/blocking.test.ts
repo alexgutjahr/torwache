@@ -21,9 +21,13 @@ test('a blocked site stays closed however a navigation reaches it', async () => 
     { domain: 'online.localhost', includeSubdomains: true },
   ]);
 
+  // In one tab, because neither a blocked page nor a navigation that brings no
+  // page may hide where the next one ends.
+  const page = await browser.newPage();
   for (const host of ['online.localhost', 'cached.localhost']) {
     for (const url of [at(host), at('short.localhost', '/redirect', at(host))]) {
-      const page = await browser.newPage();
+      await page.goto(at('safe.localhost'));
+      await visit(page, at('safe.localhost', '/nothing'));
       await visit(page, url);
       await expectBlockedPage(page, host);
     }

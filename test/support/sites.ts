@@ -22,6 +22,7 @@ const respond: RequestListener = (request, response) => {
   const { pathname, searchParams } = new URL(request.url ?? '/', 'http://localhost');
   const to = searchParams.get('to') ?? '';
   if (pathname === '/redirect') return response.writeHead(302, { location: to }).end();
+  if (pathname === '/nothing') return response.writeHead(204).end();
   if (pathname === '/worker.js') {
     return response.writeHead(200, { 'content-type': 'text/javascript' }).end(OFFLINE_WORKER);
   }
