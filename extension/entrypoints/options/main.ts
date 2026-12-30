@@ -43,7 +43,8 @@ const alreadyAnimated = new Set<string>();
 let entries: readonly Entry[] = [];
 let loaded = false;
 let saving = false;
-let focusInputWhenReady = false;
+/** What had the focus before it was disabled or replaced. */
+let focused: HTMLElement | undefined;
 
 const manifest = browser.runtime.getManifest();
 buildEl.textContent = `${manifest.name} ${manifest.version} \u00b7 ${browser.runtime.id}`;
@@ -156,11 +157,13 @@ async function resetBlocklist(): Promise<void> {
 
 /** Asks Chrome what it is enforcing instead of trusting the page state. */
 async function reportEnforcement(): Promise<void> {
+  const reported = entries;
   const rules = await syncRules()
     .then(() => browser.declarativeNetRequest.getDynamicRules())
     .catch(() => null);
   // The list may have become unreadable by now, and the way to recover has to stay.
-  if (!loaded) return;
+  // If it has changed, the report on the new list follows.
+  if (!loaded || entries !== reported) return;
   if (!rules) {
     return showStatus(
       "Chrome's block rules could not be updated or verified. Reload the extension and try again.",
@@ -232,8 +235,8 @@ function themeFrom(value: string | undefined): Theme {
 }
 
 function render(): void {
-  const active = document.activeElement;
-  const focusKey = active instanceof HTMLElement ? active.dataset.key : undefined;
+  const { activeElement, body } = document;
+  if (activeElement instanceof HTMLElement && activeElement !== body) focused = activeElement;
 
   const disabled = !loaded || saving;
   input.disabled = disabled;
@@ -244,17 +247,17 @@ function render(): void {
   listEl.replaceChildren(...entries.map(renderRow));
   emptyEl.classList.toggle('hidden', !loaded || entries.length > 0);
   renderCounts();
+  if (!disabled) restoreFocus();
+}
 
-  const replacement = focusKey && listEl.querySelector(`[data-key="${CSS.escape(focusKey)}"]`);
-  if (replacement instanceof HTMLElement) {
-    focusInputWhenReady = false;
-    return replacement.focus();
-  }
-  if (focusKey) focusInputWhenReady = true;
-  if (focusInputWhenReady && !input.disabled) {
-    focusInputWhenReady = false;
-    input.focus();
-  }
+/** Gives the focus back to the same control, or to the input if its row is gone. */
+function restoreFocus(): void {
+  const key = focused?.dataset.key;
+  const control = key
+    ? (listEl.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) ?? input)
+    : focused;
+  focused = undefined;
+  if (control !== document.activeElement) control?.focus();
 }
 
 function renderCounts(): void {

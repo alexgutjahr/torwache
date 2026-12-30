@@ -24,6 +24,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   redirect to any other blocked site shows the blocked page instead of Chrome's raw error.
 - A blocked site that answers from its own service worker no longer stays open when something else
   cancels the blocked page, for example a download that the site starts while it opens.
+- Switching an entry on or off, or changing its subdomains, no longer drops the keyboard focus.
 - The Back button leads out of the blocked page again. Every block used to load that page twice,
   which could leave it in the tab's history twice.
 - An entry without subdomains also blocks its domain when the address ends in a dot or carries
