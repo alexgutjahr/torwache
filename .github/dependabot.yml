@@ -13,11 +13,6 @@ updates:
       runtime:
         patterns: ['*']
         dependency-type: production
-    # Astro's checker currently requires TypeScript's pre-7 programmatic API.
-    # Remove this when https://github.com/withastro/roadmap/discussions/1321 lands.
-    ignore:
-      - dependency-name: typescript
-        versions: ['>=7.0.0']
 
   - package-ecosystem: github-actions
     directory: /

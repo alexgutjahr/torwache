@@ -222,13 +222,11 @@ Requires Node.js 24.
 npm install
 npm run dev           # WXT opens Chrome with live extension reloads
 npm run build         # production extension in .output/chrome-mv3
-npm run check         # lint + strict typecheck + unit, Chrome, and Astro tests
+npm run check         # lint + strict typecheck + unit and Chrome tests
 npm run lint          # Biome
 npm run build:icons   # regenerate SVG and PNG icons from the shared DESIGN
 npm run screenshots   # regenerate the README and ignored Store images in Chrome
 npm run package       # checked WXT ZIP + .output/SHA256SUMS
-npm run website:dev   # start the Astro site in background mode
-npm run website:build # build torwache.com to website/dist
 ```
 
 For a manual production install, load `.output/chrome-mv3/` as above. For development,
@@ -252,20 +250,14 @@ extension/            typed source compiled by WXT
   lib/dom.ts          typed element lookup
   lib/blocked-page.ts the blocked page's address, in one place
   lib/navigation-guard.ts stale-safe navigation sequencing, unit tested
-  css/                fonts, Tailwind aliases, base styles, and reusable components
+  css/                fonts, product tokens, base styles, and reusable components
   public/             bundled font, licence, source icons, and SVG mark
-shared/styles/        product tokens consumed by both extension and website
 .output/chrome-mv3/   generated unpacked production extension
 docs/                 the screenshots above
   store/               ignored Chrome Web Store screenshots generated with the README images
 test/                 typed unit tests and real-Chrome tests; the manifest test fails
                       the build if the extension ever gains an unexpected permission
 tools/                icon generator, screenshot task, and release checksum helper
-website/              the static Astro site served at torwache.com
-  middleware.ts       HTML/Markdown negotiation and agent-friendly error responses
-  scripts/            generated Markdown representations of the built HTML pages
-  src/pages/          landing, trust, guide, comparison, legal, and 404 pages
-  src/styles/         site-only tokens, bundled fonts, and global/preview layout
 ```
 
 WXT generates the Manifest V3 file from the typed configuration, bundles the TypeScript
@@ -273,12 +265,8 @@ entrypoints with Vite, and provisions an isolated Chrome profile during developm
 not ship a runtime framework: Chrome receives small browser-native JavaScript, HTML, CSS, and
 the local assets visible in `.output/chrome-mv3/`.
 
-The website imports the extension's mark, Instrument Sans file, component CSS, and the shared
-product tokens directly. Its product previews therefore use the same cards, fields, buttons,
-switches, checkboxes, status dot, and icon as the extension instead of maintaining replicas.
-
-The repository checks also run Biome's recommended rules, reject unused code, strictly check the
-Astro site, and exercise the unpacked extension in Chrome.
+The repository checks also run Biome's recommended rules, reject unused code, and exercise the
+unpacked extension in Chrome.
 
 ## Known limits
 
@@ -299,10 +287,5 @@ Third-party assets keep their own terms:
 
 - Instrument Sans is under the SIL Open Font License, with its terms in
   `extension/public/fonts/OFL.txt`.
-- Instrument Serif is under the SIL Open Font License, with its terms in
-  `website/src/fonts/OFL-InstrumentSerif.txt`.
 - The GitHub mark in the extension footer is from
   [Octicons](https://github.com/primer/octicons), MIT licensed, copyright GitHub Inc.
-- The website's Chrome and GitHub glyphs come from
-  [Simple Icons](https://github.com/simple-icons/simple-icons), released under CC0 1.0. Product
-  names and marks remain the property of their respective owners.

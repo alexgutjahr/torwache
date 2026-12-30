@@ -6,14 +6,9 @@
       "!!.output",
       "!!.wxt",
       "!!node_modules",
-      "!!website/dist",
       "tools/**/*.mjs",
       "test/**/*.mjs",
       "test/**/*.ts",
-      "website/scripts/**/*.mjs",
-      "website/src/**/*.ts",
-      "website/*.mjs",
-      "website/*.json",
       "*.ts",
       "*.json"
     ]

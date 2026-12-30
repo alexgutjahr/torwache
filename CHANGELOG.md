@@ -7,7 +7,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## Unreleased
 
-Nothing yet.
+### Removed
+
+- The torwache.com website, with its build, tests, and hosting configuration, now lives in a
+  repository of its own. This one holds only the extension, and `PRIVACY.md` covers only the
+  extension; the website publishes its own policy.
 
 ## 1.7.0 — 2026-08-26
 
