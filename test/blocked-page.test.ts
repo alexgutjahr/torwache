@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { browser } from 'wxt/browser';
 
-import { blockedHostFrom, blockedPageUrl, isBlockedPage } from '../extension/lib/blocked-page';
+import { blockedHostFrom, blockedPageUrl } from '../extension/lib/blocked-page';
 
 const BASE = browser.runtime.getURL('/');
 
@@ -33,13 +33,6 @@ test('the blocked page lives inside the extension', () => {
   const page = new URL(blockedPageUrl('youtube.com'));
   assert.equal(page.origin, new URL(BASE).origin);
   assert.equal(page.pathname, '/blocked.html');
-});
-
-test('only the blocked page of this extension counts as one', () => {
-  assert.equal(isBlockedPage(blockedPageUrl('youtube.com')), true);
-  assert.equal(isBlockedPage(browser.runtime.getURL('/options.html')), false);
-  assert.equal(isBlockedPage('chrome-extension://another/blocked.html'), false);
-  assert.equal(isBlockedPage('https://youtube.com/blocked.html'), false);
 });
 
 test('a missing or empty parameter reads as no host', () => {

@@ -11,7 +11,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 - The official website is now `https://www.torwache.com/`, in the manifest and in every link.
 - The Public Suffix List is only loaded where a domain is typed in. That shrinks the background
-  script from 268 KB to 5 KB and the whole extension from 606 KB to 359 KB.
+  script from 268 KB to 5 KB and the whole extension from 606 KB to 360 KB.
 - The blocklist page saves changes itself instead of sending them to the background script. A
   browser lock keeps several open blocklists from overwriting each other.
 - Every dependency is on its latest version, and the build runs on Node.js 24.5 and later. Oxlint,
@@ -22,6 +22,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 - A redirect no longer opens a blocked site that answers from its own service worker, and a
   redirect to any other blocked site shows the blocked page instead of Chrome's raw error.
+- A blocked site that answers from its own service worker no longer stays open when something else
+  cancels the blocked page, for example a download that the site starts while it opens.
 - The Back button leads out of the blocked page again. Every block used to load that page twice,
   which could leave it in the tab's history twice.
 - An entry without subdomains also blocks its domain when the address ends in a dot or carries

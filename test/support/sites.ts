@@ -3,12 +3,20 @@ import { once } from 'node:events';
 import { createServer, type RequestListener } from 'node:http';
 import { onTestFinished } from 'vitest';
 
-/** Answers every navigation from its cache, so no request reaches Chrome's network rules. */
+/**
+ * Answers every navigation from its cache, so no request reaches Chrome's network
+ * rules. While the page opens, it starts navigations that bring no page, which
+ * cancels any other navigation of the tab.
+ */
 const OFFLINE_WORKER = `
+  const elsewhere = new URL('/nothing', location.href.replace('cached.', 'safe.'));
+  const page = \`<title>opened offline</title><script>
+    for (let ms = 0; ms < 150; ms += 5) setTimeout(() => { location.href = '\${elsewhere}'; }, ms);
+  </script>\`;
   addEventListener('install', (event) => event.waitUntil(skipWaiting()));
   addEventListener('activate', (event) => event.waitUntil(clients.claim()));
   addEventListener('fetch', (event) => event.respondWith(
-    new Response('<title>opened offline</title>', { headers: { 'content-type': 'text/html' } }),
+    new Response(page, { headers: { 'content-type': 'text/html' } }),
   ));
 `;
 
