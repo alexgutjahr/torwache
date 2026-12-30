@@ -2,16 +2,13 @@ import type { Browser } from 'wxt/browser';
 import { browser } from 'wxt/browser';
 
 import { buildRules, type Entry, toEntries } from './domains';
+import { isRecord } from './is-record';
 import type { EntryMutation, RuleErrorCode } from './protocol';
 
 export const ENTRIES_KEY = 'entries';
 export const ENTRIES_VERSION = 1 as const;
 const RULE_UPDATE_ATTEMPTS = 2;
 const CHROME_DEFAULT_RULE_PRIORITY = 1;
-const FALLBACK_RULE_LIMITS = {
-  dynamic: 30_000,
-  regex: 1_000,
-} as const;
 
 interface StoredEntries {
   version: typeof ENTRIES_VERSION;
@@ -28,12 +25,12 @@ export class StoredEntriesError extends Error {
 }
 
 export class RuleCapacityError extends Error {
-  constructor(
-    readonly code: CapacityErrorCode,
-    message: string,
-  ) {
+  readonly code: CapacityErrorCode;
+
+  constructor(code: CapacityErrorCode, message: string) {
     super(message);
     this.name = 'RuleCapacityError';
+    this.code = code;
   }
 }
 
@@ -59,15 +56,32 @@ export async function writeEntries(entries: readonly Entry[]): Promise<void> {
 export function entriesFromStorage(value: unknown): Entry[] {
   if (value === undefined) return [];
 
-  if (typeof value === 'object' && value !== null) {
-    const stored = value as Record<string, unknown>;
-    if (stored.version === ENTRIES_VERSION && Array.isArray(stored.entries)) {
-      const entries = toEntries(stored.entries);
-      if (entries.length === stored.entries.length) return entries;
-    }
+  if (isRecord(value) && value.version === ENTRIES_VERSION && Array.isArray(value.entries)) {
+    const entries = toEntries(value.entries);
+    if (entries.length === value.entries.length) return entries;
   }
 
   throw new StoredEntriesError();
+}
+
+/** Reports every change to the stored list: what it is now, or why it cannot be read. */
+export function watchEntries(
+  onEntries: (entries: Entry[]) => void,
+  onUnreadable: (error: unknown) => void,
+): void {
+  browser.storage.onChanged.addListener((changes, area) => {
+    const changed = changes[ENTRIES_KEY];
+    if (area !== 'local' || !changed) return;
+
+    let entries: Entry[];
+    try {
+      entries = entriesFromStorage(changed.newValue);
+    } catch (error) {
+      onUnreadable(error);
+      return;
+    }
+    onEntries(entries);
+  });
 }
 
 export function newEntry(domain: string, includeSubdomains: boolean): Entry {
@@ -190,9 +204,8 @@ function signature(rules: readonly Browser.declarativeNetRequest.Rule[]): string
 }
 
 function assertRuleCapacity(rules: readonly Browser.declarativeNetRequest.Rule[]): void {
-  const dnr = browser.declarativeNetRequest;
-  const dynamicLimit = dnr.MAX_NUMBER_OF_DYNAMIC_RULES ?? FALLBACK_RULE_LIMITS.dynamic;
-  const regexLimit = dnr.MAX_NUMBER_OF_REGEX_RULES ?? FALLBACK_RULE_LIMITS.regex;
+  const { MAX_NUMBER_OF_DYNAMIC_RULES: dynamicLimit, MAX_NUMBER_OF_REGEX_RULES: regexLimit } =
+    browser.declarativeNetRequest;
   const regexCount = rules.filter((rule) => rule.condition.regexFilter !== undefined).length;
 
   if (rules.length > dynamicLimit) {

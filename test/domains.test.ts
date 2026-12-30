@@ -57,14 +57,6 @@ test('normalizeDomain rejects input that is not a domain', () => {
   }
 });
 
-test('normalizeDomain rejects public and private registry suffixes', () => {
-  for (const suffix of ['com', 'co.uk', 'github.io', 'www.github.io']) {
-    assert.ok('error' in normalizeDomain(suffix), `expected "${suffix}" to be rejected`);
-  }
-  assert.deepEqual(normalizeDomain('project.github.io'), { domain: 'project.github.io' });
-  assert.deepEqual(normalizeDomain('example.co.uk'), { domain: 'example.co.uk' });
-});
-
 test('toEntries drops anything that is not a well formed entry', () => {
   assert.deepEqual(toEntries(undefined), []);
   assert.deepEqual(toEntries('nonsense'), []);
@@ -74,6 +66,11 @@ test('toEntries drops anything that is not a well formed entry', () => {
   assert.deepEqual(toEntries([good, { domain: 'half.com' }]), [good]);
   assert.deepEqual(toEntries([{ ...good, domain: 'YouTube.com' }]), []);
   assert.deepEqual(toEntries([{ ...good, createdAt: 0 }]), [good], 'legacy fields are removed');
+});
+
+test('a saved entry stays valid when its domain becomes a public suffix', () => {
+  const saved = [entry('youtube.com'), entry('github.io')];
+  assert.deepEqual(toEntries(saved), saved);
 });
 
 test('hostOf only accepts http(s)', () => {
@@ -153,15 +150,26 @@ test('buildRules emits one blocking rule per active entry, ids from 1', () => {
     }),
   );
 
-  assert.deepEqual(rules[0]?.condition.requestDomains, ['youtube.com']);
-  assert.equal(rules[1]?.condition.requestDomains, undefined);
+  assert.deepEqual(
+    rules.map((rule) => rule.condition.requestDomains),
+    [['youtube.com'], ['reddit.com']],
+  );
+  assert.equal(rules[0]?.condition.regexFilter, undefined);
+  assert.ok(rules[1]?.condition.regexFilter);
 });
 
-test('the exact-match rule anchors to the whole host', () => {
-  const filter = buildRules([entry('youtube.com', false)])[0]?.condition.regexFilter;
-  assert.ok(filter, 'expected a regexFilter');
-  const pattern = new RegExp(filter);
+/** What Chrome does with a rule: every condition has to match. */
+function ruleBlocks(domain: string, url: string): boolean {
+  const condition = buildRules([entry(domain, false)])[0]?.condition;
+  assert.ok(condition?.regexFilter && condition.requestDomains);
+  const { hostname } = new URL(url);
+  return (
+    condition.requestDomains.some((d) => hostname === d || hostname.endsWith(`.${d}`)) &&
+    new RegExp(condition.regexFilter).test(url)
+  );
+}
 
+test('a narrow rule matches its host and www, and no other subdomain', () => {
   for (const url of [
     'https://youtube.com/',
     'http://youtube.com/watch?v=1',
@@ -170,20 +178,37 @@ test('the exact-match rule anchors to the whole host', () => {
     'https://youtube.com?q=1',
     'https://www.youtube.com/',
     'https://www.youtube.com/watch?v=1',
+    'https://me:secret@youtube.com/',
   ]) {
-    assert.ok(pattern.test(url), `expected to block ${url}`);
+    assert.ok(ruleBlocks('youtube.com', url), `expected to block ${url}`);
   }
 
   for (const url of [
     'https://m.youtube.com/',
+    'https://www.m.youtube.com/',
+    'https://m.youtube.com/a.b/c.d?r=https://youtube.com/',
+    'https://me@m.youtube.com/',
     'https://wwwyoutube.com/',
     'https://www.youtube.com.evil.example/',
     'https://youtube.com.evil.example/',
     'https://notyoutube.com/',
     'https://evil.example/?r=https://youtube.com/',
   ]) {
-    assert.ok(!pattern.test(url), `expected NOT to block ${url}`);
+    assert.ok(!ruleBlocks('youtube.com', url), `expected NOT to block ${url}`);
   }
+
+  assert.ok(ruleBlocks('news.example.co.uk', 'https://www.news.example.co.uk/'));
+  assert.ok(!ruleBlocks('news.example.co.uk', 'https://old.news.example.co.uk/'));
+  assert.ok(ruleBlocks('1.2.3.4', 'http://1.2.3.4/'));
+});
+
+test('the expression of a narrow rule does not grow with its domain', () => {
+  const expression = (domain: string) =>
+    buildRules([entry(domain, false)])[0]?.condition.regexFilter;
+  assert.equal(expression(`${'a'.repeat(63)}.${'b'.repeat(63)}.com`), expression('a.b.com'));
+
+  const tooDeepToCount = Array.from({ length: 40 }, () => 'a').join('.');
+  assert.equal(expression(tooDeepToCount), undefined);
 });
 
 test('last-known rules can safely answer navigation checks when storage is unavailable', () => {
@@ -195,4 +220,13 @@ test('last-known rules can safely answer navigation checks when storage is unava
   assert.equal(rulesBlockHost(rules, 'www.reddit.com'), true);
   assert.equal(rulesBlockHost(rules, 'old.reddit.com'), false);
   assert.equal(rulesBlockHost(rules, 'example.com'), false);
+});
+
+test('the rules of an earlier version still answer until they are replaced', () => {
+  const [rule] = buildRules([entry('reddit.com', false)]);
+  assert.ok(rule);
+  rule.condition = { regexFilter: '^https?://(?:www\\.)?reddit\\.com(?::\\d+)?(?:[/?#]|$)' };
+
+  assert.equal(rulesBlockHost([rule], 'www.reddit.com'), true);
+  assert.equal(rulesBlockHost([rule], 'old.reddit.com'), false);
 });

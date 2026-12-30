@@ -4,6 +4,11 @@
   "private": true,
   "description": "A dead-simple website blocker for Chrome. No tracking, no syncing, no nonsense.",
   "homepage": "https://www.torwache.com/",
+  "license": "0BSD",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alexgutjahr/torwache.git"
+  },
   "type": "module",
   "scripts": {
     "predev": "npm run build:icons",
@@ -13,9 +18,11 @@
     "prezip": "npm run build:icons",
     "zip": "wxt zip",
     "build:icons": "node tools/make-icons.mjs",
-    "lint": "biome check .",
-    "format": "biome check --write .",
-    "typecheck": "wxt prepare && tsc --noEmit -p tsconfig.extension.json && tsc --noEmit -p tsconfig.tools.json",
+    "format": "oxfmt",
+    "prelint": "wxt prepare",
+    "lint": "oxfmt --check && oxlint --deny-warnings && knip && jscpd",
+    "pretypecheck": "wxt prepare",
+    "typecheck": "tsc --build",
     "test:unit": "npm run build && vitest run",
     "test:e2e": "npm run build && vitest run --config vitest.e2e.config.ts",
     "test": "npm run build && vitest run && vitest run --config vitest.e2e.config.ts",
@@ -23,26 +30,29 @@
     "screenshots": "npm run build && node tools/screenshots.mjs",
     "package": "npm run check && wxt zip && node tools/checksum.mjs"
   },
-  "devDependencies": {
-    "@biomejs/biome": "^2.5.10",
-    "@tailwindcss/vite": "^4.3.3",
-    "@types/node": "^26.3.0",
-    "puppeteer": "^25.9.0",
-    "tailwindcss": "^4.3.3",
-    "typescript": "^6.0.3",
-    "vitest": "^4.1.11",
-    "web-ext": "^10.6.0",
-    "wxt": "^0.21.4"
+  "dependencies": {
+    "tldts": "7.6.10"
   },
-  "license": "0BSD",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/alexgutjahr/torwache.git"
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "26.6.12",
+    "jscpd": "5.5.0",
+    "knip": "6.59.0",
+    "oxfmt": "0.85.0",
+    "oxlint": "1.100.0",
+    "oxlint-tsgolint": "7.1.2000",
+    "puppeteer": "26.3.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2",
+    "web-ext": "10.10.0",
+    "wxt": "0.21.5"
   },
   "engines": {
-    "node": "24.x"
+    "node": ">=24"
   },
-  "dependencies": {
-    "tldts": "^7.4.11"
+  "allowScripts": {
+    "fsevents": false,
+    "puppeteer": true
   }
 }

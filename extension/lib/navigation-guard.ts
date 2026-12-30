@@ -6,9 +6,9 @@ export interface Navigation {
   url: string;
 }
 
-interface NavigationCheck {
-  tabId: number;
-  host: string;
+interface Visit {
+  host: string | null;
+  replaced: boolean;
 }
 
 interface GuardDependencies {
@@ -16,93 +16,62 @@ interface GuardDependencies {
   showBlockedPage: (tabId: number, host: string) => Promise<unknown>;
 }
 
+export const BLOCKED_PAGE_ARRIVAL_MS = 250;
+
 /**
- * Sequences top-level navigations per tab so a slow storage read for navigation
- * A cannot redirect navigation B. Only the hostname survives synchronously;
- * paths, queries, fragments, and credentials are never retained across a wait.
+ * Follows the latest top-level navigation per tab so a slow storage read for
+ * navigation A cannot redirect navigation B. Only the hostname survives
+ * synchronously; paths, queries, fragments, and credentials are never retained
+ * across a wait.
  */
 export function createNavigationGuard({ isBlocked, showBlockedPage }: GuardDependencies) {
-  const current = new Map<number, { sequence: number; host: string | null }>();
-  const pending = new Map<string, Promise<void>>();
-  const pendingErrors = new Map<string, Promise<void>>();
+  const visits = new Map<number, Visit>();
 
   function begin(navigation: Navigation): Promise<void> {
     if (!isTopLevel(navigation)) return Promise.resolve();
-    const sequence = (current.get(navigation.tabId)?.sequence ?? 0) + 1;
-    const host = hostOf(navigation.url);
-    current.set(navigation.tabId, { sequence, host });
-    return host ? check({ tabId: navigation.tabId, host }, sequence) : Promise.resolve();
-  }
-
-  function check(navigation: NavigationCheck, sequence: number): Promise<void> {
-    const key = `${navigation.tabId}:${sequence}`;
-    const active = pending.get(key);
-    if (active) return active;
-
-    const task = guard(navigation, sequence).finally(() => pending.delete(key));
-    pending.set(key, task);
-    return task;
+    return check(navigation.tabId, hostOf(navigation.url));
   }
 
   /**
-   * Retries after Chrome has established its error document. A custom-page
-   * update made during onBeforeNavigate can lose to the original navigation in
-   * a newly created tab. Duplicate error events share the same retry.
+   * Takes the page or the error page a navigation ended on. Chrome does not
+   * announce a server redirect as a navigation of its own, so this is the first
+   * sight of a host that another one redirected to.
    */
-  function checkError(navigation: Navigation): Promise<void> {
+  function end(navigation: Navigation): Promise<void> {
     if (!isTopLevel(navigation)) return Promise.resolve();
+    const { tabId } = navigation;
     const host = hostOf(navigation.url);
-    const latest = current.get(navigation.tabId);
-    if (!host || !latest || latest.host !== host) return Promise.resolve();
-
-    const checkNavigation = { tabId: navigation.tabId, host };
-    const key = `${navigation.tabId}:${latest.sequence}`;
-    const active = pendingErrors.get(key);
-    if (active) return active;
-
-    const task = retryAfterError(checkNavigation, latest.sequence, key).finally(() =>
-      pendingErrors.delete(key),
-    );
-    pendingErrors.set(key, task);
-    return task;
+    const visit = visits.get(tabId);
+    if (visit?.host !== host) return check(tabId, host);
+    return visit.replaced ? ensureReplaced(tabId, visit) : Promise.resolve();
   }
 
-  async function retryAfterError(
-    navigation: NavigationCheck,
-    sequence: number,
-    key: string,
-  ): Promise<void> {
-    try {
-      await pending.get(key);
-    } catch {
-      // Give the post-error attempt its own chance after an earlier check failed.
-    }
-    if (!isCurrent(navigation, sequence)) return;
-    await check(navigation, sequence);
-  }
+  async function check(tabId: number, host: string | null): Promise<void> {
+    const visit: Visit = { host, replaced: false };
+    visits.set(tabId, visit);
+    if (!host || !(await isBlocked(host)) || visits.get(tabId) !== visit) return;
 
-  async function guard(navigation: NavigationCheck, sequence: number): Promise<void> {
-    if (!(await isBlocked(navigation.host)) || !isCurrent(navigation, sequence)) return;
-
+    visit.replaced = true;
     try {
-      await showBlockedPage(navigation.tabId, navigation.host);
+      await showBlockedPage(tabId, host);
     } catch {
-      // The tab closed or navigated again after the final current-document check.
+      // The tab closed or navigated again after the final check.
     }
   }
 
-  function isCurrent(navigation: NavigationCheck, sequence: number): boolean {
-    const latest = current.get(navigation.tabId);
-    return latest?.sequence === sequence && latest.host === navigation.host;
-  }
-
-  function isTopLevel(navigation: Navigation): boolean {
-    return navigation.frameId === 0 && navigation.tabId >= 0;
+  /** The blocked page can lose to the navigation it was sent to replace. */
+  async function ensureReplaced(tabId: number, visit: Visit): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, BLOCKED_PAGE_ARRIVAL_MS));
+    if (visits.get(tabId) === visit) await check(tabId, visit.host);
   }
 
   return {
     begin,
-    checkError,
-    forget: (tabId: number): boolean => current.delete(tabId),
+    end,
+    forget: (tabId: number): boolean => visits.delete(tabId),
   };
+}
+
+function isTopLevel({ tabId, frameId }: Navigation): boolean {
+  return frameId === 0 && tabId >= 0;
 }

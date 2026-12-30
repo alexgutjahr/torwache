@@ -3,11 +3,15 @@
   "compilerOptions": {
     "strict": true,
     "noEmit": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/extension.tsbuildinfo",
+    "erasableSyntaxOnly": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "noUncheckedIndexedAccess": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "noUncheckedIndexedAccess": true,
     "skipLibCheck": true
   },
-  "include": [".wxt/wxt.d.ts", "extension/**/*.ts", "wxt.config.ts"],
+  "include": [".wxt/wxt.d.ts", "extension/**/*.ts"],
   "exclude": ["node_modules", ".output"]
 }

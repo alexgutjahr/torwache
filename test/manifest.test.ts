@@ -41,7 +41,7 @@ test("the Store description is accurate and within Chrome's limit", () => {
 test("the Store icon uses Chrome's recommended 96px artwork area", () => {
   const png = readFileSync(join(ROOT, '.output/chrome-mv3/icons/icon128.png'));
   const idat: Buffer[] = [];
-  for (let offset = 8; offset < png.length; ) {
+  for (let offset = 8; offset < png.length;) {
     const length = png.readUInt32BE(offset);
     const type = png.toString('ascii', offset + 4, offset + 8);
     if (type === 'IDAT') idat.push(png.subarray(offset + 8, offset + 8 + length));
@@ -96,14 +96,9 @@ test('it takes no access to any page', () => {
 
 test('it is Manifest V3 with an explicit content security policy', () => {
   assert.equal(manifest.manifest_version, 3);
-  assert.ok(
-    typeof manifest.content_security_policy === 'object' &&
-      manifest.content_security_policy !== null,
-  );
-  assert.equal(
-    manifest.content_security_policy.extension_pages,
-    "script-src 'self'; object-src 'self'",
-  );
+  assert.deepEqual(manifest.content_security_policy, {
+    extension_pages: "script-src 'self'; object-src 'self'",
+  });
 });
 
 test('it declares the oldest Chrome it actually works on', () => {

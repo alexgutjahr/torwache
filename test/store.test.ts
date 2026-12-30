@@ -128,7 +128,7 @@ test('syncRules hands Chrome one rule per active entry', async () => {
 
   assert.equal(state.rules.length, 1);
   assert.deepEqual(state.rules[0]?.condition.requestDomains, ['youtube.com']);
-  assert.equal(state.rules[0]?.action.type, 'block');
+  assert.equal(state.rules[0].action.type, 'block');
 });
 
 test('syncRules does nothing when Chrome already agrees', async () => {

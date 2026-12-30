@@ -7,6 +7,30 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## Unreleased
 
+### Changed
+
+- The official website is now `https://www.torwache.com/`, in the manifest and in every link.
+- The Public Suffix List is only loaded where a domain is typed in. That shrinks the background
+  script from 268 KB to 8 KB and the whole extension from 605 KB to 364 KB.
+- Every dependency is on its latest version, and the build runs on Node.js 24 and later. Oxlint,
+  Oxfmt, knip, and jscpd replace Biome: the checks now use type information and reject unused and
+  duplicated code.
+
+### Fixed
+
+- A redirect no longer opens a blocked site that answers from its own service worker, and a
+  redirect to any other blocked site shows the blocked page instead of Chrome's raw error.
+- The Back button leads out of the blocked page again. Every block used to load that page twice,
+  which could leave it in the tab's history twice.
+- An entry without subdomains also blocks its domain when the address ends in a dot or carries
+  credentials.
+- A single entry without subdomains and with a very long domain no longer keeps Chrome from
+  updating the rules of every other entry.
+- An update of the Public Suffix List can no longer make a saved blocklist count as damaged.
+- The blocked page no longer runs into an error while the stored blocklist is damaged.
+- Assistive technology announces the button that resets a damaged blocklist by its visible text.
+- The packaged stylesheet no longer depends on words in unrelated files of the repository.
+
 ### Removed
 
 - The torwache.com website, with its build, tests, and hosting configuration, now lives in a

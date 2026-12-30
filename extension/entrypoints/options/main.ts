@@ -1,33 +1,41 @@
 import { browser } from 'wxt/browser';
 
 import { query } from '../../lib/dom';
-import { buildRules, describeScope, type Entry, normalizeDomain } from '../../lib/domains';
+import { parseDomainInput } from '../../lib/domain-input';
+import { buildRules, describeScope, type Entry } from '../../lib/domains';
 import {
   type EntryMutation,
-  type MutationErrorCode,
   mutationRequest,
-  parseMutationResponse,
-  parseSyncResponse,
+  parseResponse,
   type RuleErrorCode,
   syncRequest,
 } from '../../lib/protocol';
 import {
   applyEntryMutation,
-  ENTRIES_KEY,
-  entriesFromStorage,
   newEntry,
   readEntries,
   rulesMatch,
   StoredEntriesError,
+  watchEntries,
 } from '../../lib/store';
 
 type Theme = 'light' | 'system' | 'dark';
 const MAX_STAGGERED_ROWS = 10;
 const ROW_STAGGER_MS = 30;
 
-interface SaveOptions {
-  mutation: EntryMutation;
-  submittedDomain?: string;
+const RULE_ERRORS: Record<RuleErrorCode, string> = {
+  'dynamic-rule-limit':
+    'Chrome has reached its block-rule limit. Remove an entry before adding another.',
+  'regex-rule-limit':
+    'Chrome has reached its narrow-rule limit. Enable subdomains or remove an entry.',
+  'rule-update':
+    "Chrome's block rules could not be updated or verified. Reload the extension and try again.",
+};
+
+interface ButtonText {
+  text: string;
+  /** The accessible name where the text alone does not say what the button acts on. */
+  label?: string;
 }
 
 const form = query(document, '#add-form', HTMLFormElement);
@@ -55,32 +63,34 @@ const manifest = browser.runtime.getManifest();
 buildEl.textContent = `${manifest.name} ${manifest.version} \u00b7 ${browser.runtime.id}`;
 query(document, '#website', HTMLAnchorElement).href = manifest.homepage_url ?? '';
 
-browser.storage.onChanged.addListener((changes, area) => {
-  if (area !== 'local') return;
-  const changed = changes[ENTRIES_KEY];
-  if (!changed) return;
-  try {
-    entries = entriesFromStorage(changed.newValue);
+watchEntries(
+  (latest) => {
+    entries = latest;
     loaded = true;
-  } catch (error) {
+    render();
+    if (!saving) void requestRuleSync().then(reportEnforcement);
+  },
+  (error) => {
     loaded = false;
     showStorageLoadError(error);
-  }
-  render();
-  if (loaded && !saving) {
-    void requestRuleSync().then(reportEnforcement).catch(showEnforcementError);
-  }
-});
+    render();
+  },
+);
 
 retryButton.addEventListener('click', () => void initialise());
-bindReset();
+confirmTwice(
+  resetButton,
+  { text: 'Reset blocklist' },
+  { text: 'Confirm reset' },
+  () => void resetBlocklist(),
+);
 void initialise();
 
 form.addEventListener('submit', (event) => {
   event.preventDefault();
   if (!loaded || saving) return;
 
-  const parsed = normalizeDomain(input.value);
+  const parsed = parseDomainInput(input.value);
   if ('error' in parsed) return fail(parsed.error);
   if (entries.some((entry) => entry.domain === parsed.domain)) {
     return fail(`${parsed.domain} is already on the list.`);
@@ -88,12 +98,7 @@ form.addEventListener('submit', (event) => {
 
   errorEl.textContent = '';
   input.removeAttribute('aria-invalid');
-  const entry = newEntry(parsed.domain, subsBox.checked);
-  const mutation: EntryMutation = { type: 'add', entry };
-  void save(applyEntryMutation(entries, mutation), {
-    mutation,
-    submittedDomain: input.value,
-  });
+  void save({ type: 'add', entry: newEntry(parsed.domain, subsBox.checked) }, input.value);
 });
 
 input.addEventListener('input', () => {
@@ -111,7 +116,7 @@ async function initialise(): Promise<void> {
   if (saving) return;
   loaded = false;
   render();
-  showLoading();
+  showStatus('Loading your blocklist…');
 
   try {
     entries = await readEntries();
@@ -125,143 +130,99 @@ async function initialise(): Promise<void> {
   loaded = true;
   render();
   input.focus();
-  try {
-    await requestRuleSync();
-    await reportEnforcement();
-  } catch (error) {
-    showEnforcementError(error);
-  }
+  await reportEnforcement(await requestRuleSync());
 }
 
-async function save(next: readonly Entry[], options: SaveOptions): Promise<void> {
+async function save(mutation: EntryMutation, submittedDomain?: string): Promise<void> {
   if (!loaded || saving) return;
 
   const previous = entries;
   saving = true;
-  entries = [...next];
+  entries = [...applyEntryMutation(entries, mutation)];
   render();
 
   let ruleError: RuleErrorCode | null;
   try {
-    ruleError = await requestEntryMutation(options.mutation);
+    ruleError = await requestEntryMutation(mutation);
     // Read after the worker acknowledges the mutation. A second manager may
     // have committed another mutation before this page handles its response;
     // this read cannot overwrite that newer storage event with an older reply.
     entries = await readEntries();
-  } catch (error) {
-    let loadError: unknown = error;
+  } catch {
+    let loadError: unknown;
     try {
       entries = await readEntries();
-    } catch (readError) {
+    } catch (error) {
       entries = previous;
       loaded = false;
-      loadError = readError;
+      loadError = error;
     }
     saving = false;
     render();
-    if (options.submittedDomain !== undefined) {
-      input.value = options.submittedDomain;
+    if (submittedDomain !== undefined) {
+      input.value = submittedDomain;
       fail('That domain could not be saved. Try again.');
     }
-    if (loaded) showStorageSaveError();
+    if (loaded) showStatus('Your blocklist could not be saved. Try again.', true);
     else showStorageLoadError(loadError);
     return;
   }
 
-  if (options.submittedDomain !== undefined) input.value = '';
+  if (submittedDomain !== undefined) input.value = '';
   saving = false;
   render();
-  if (ruleError) return showEnforcementError(new RuleSyncError(ruleError));
-  try {
-    await reportEnforcement();
-  } catch (error) {
-    showEnforcementError(error);
-  }
+  await reportEnforcement(ruleError);
 }
 
+/** The worker's answer that a change to the stored list failed. */
+class MutationError extends Error {}
+
+/** Resolves to what kept Chrome's rules from following the change, if anything did. */
 async function requestEntryMutation(mutation: EntryMutation): Promise<RuleErrorCode | null> {
-  const response = parseMutationResponse(
-    await browser.runtime.sendMessage(mutationRequest(mutation)),
+  const response = parseResponse(await browser.runtime.sendMessage(mutationRequest(mutation)));
+  if (!response?.ok) throw new MutationError();
+  return response.ruleError;
+}
+
+/** Resolves to what kept Chrome's rules from following the list, if anything did. */
+async function requestRuleSync(): Promise<RuleErrorCode | null> {
+  const response = parseResponse(
+    await browser.runtime.sendMessage(syncRequest()).catch(() => null),
   );
-  if (!response) throw new MutationError('storage-update');
-  if (response.ok) return response.ruleError;
-  throw new MutationError(response.error);
-}
-
-async function requestRuleSync(): Promise<void> {
-  const response = parseSyncResponse(await browser.runtime.sendMessage(syncRequest()));
-  if (!response) throw new RuleSyncError('rule-update');
-  if (response.ok) return;
-  throw new RuleSyncError(response.error);
-}
-
-class RuleSyncError extends Error {
-  constructor(readonly code: RuleErrorCode) {
-    super(code);
-    this.name = 'RuleSyncError';
-  }
-}
-
-class MutationError extends Error {
-  constructor(readonly code: MutationErrorCode) {
-    super(code);
-    this.name = 'MutationError';
-  }
+  return response?.ok ? response.ruleError : 'rule-update';
 }
 
 /** Asks Chrome what it is enforcing instead of trusting the page state. */
-async function reportEnforcement(): Promise<void> {
-  const rules = await browser.declarativeNetRequest.getDynamicRules();
-  const agrees = rulesMatch(rules, buildRules(entries));
+async function reportEnforcement(ruleError: RuleErrorCode | null): Promise<void> {
+  if (ruleError) return showStatus(RULE_ERRORS[ruleError], true);
 
-  retryButton.hidden = true;
-  resetButton.hidden = true;
-  enforcingEl.textContent = agrees
-    ? `Chrome is enforcing ${count(rules.length, 'block rule')}`
-    : `Chrome's ${count(rules.length, 'block rule')} does not match this list. ` +
-      'Reload the extension from chrome://extensions.';
-  setStatusAlert(!agrees);
+  const rules = await browser.declarativeNetRequest.getDynamicRules().catch(() => null);
+  if (!rules) return showStatus(RULE_ERRORS['rule-update'], true);
+
+  const enforced = count(rules.length, 'block rule');
+  if (rulesMatch(rules, buildRules(entries))) showStatus(`Chrome is enforcing ${enforced}`);
+  else {
+    showStatus(
+      `Chrome's ${enforced} does not match this list. Reload the extension from chrome://extensions.`,
+      true,
+    );
+  }
 }
 
-function showEnforcementError(error?: unknown): void {
-  retryButton.hidden = true;
-  resetButton.hidden = true;
-  enforcingEl.textContent =
-    error instanceof RuleSyncError && error.code === 'regex-rule-limit'
-      ? 'Chrome has reached its narrow-rule limit. Enable subdomains or remove an entry.'
-      : error instanceof RuleSyncError && error.code === 'dynamic-rule-limit'
-        ? 'Chrome has reached its block-rule limit. Remove an entry before adding another.'
-        : "Chrome's block rules could not be updated or verified. Reload the extension and try again.";
-  setStatusAlert(true);
+function showStorageLoadError(error: unknown): void {
+  if (error instanceof StoredEntriesError) {
+    showStatus(
+      'Your stored blocklist is damaged or from an unsupported version.',
+      true,
+      resetButton,
+    );
+  } else showStatus('Your blocklist could not be loaded.', true, retryButton);
 }
 
-function showLoading(): void {
-  retryButton.hidden = true;
-  resetButton.hidden = true;
-  enforcingEl.textContent = 'Loading your blocklist…';
-  setStatusAlert(false);
-}
-
-function showStorageLoadError(error?: unknown): void {
-  const damaged =
-    error instanceof StoredEntriesError ||
-    (error instanceof MutationError && error.code === 'stored-entries');
-  retryButton.hidden = damaged;
-  resetButton.hidden = !damaged;
-  enforcingEl.textContent = damaged
-    ? 'Your stored blocklist is damaged or from an unsupported version.'
-    : 'Your blocklist could not be loaded.';
-  setStatusAlert(true);
-}
-
-function showStorageSaveError(): void {
-  retryButton.hidden = true;
-  resetButton.hidden = true;
-  enforcingEl.textContent = 'Your blocklist could not be saved. Try again.';
-  setStatusAlert(true);
-}
-
-function setStatusAlert(alert: boolean): void {
+function showStatus(message: string, alert = false, recovery?: HTMLButtonElement): void {
+  retryButton.hidden = recovery !== retryButton;
+  resetButton.hidden = recovery !== resetButton;
+  enforcingEl.textContent = message;
   statusDot.toggleAttribute('data-alert', alert);
   enforcingEl.classList.toggle('text-danger', alert);
 }
@@ -300,11 +261,7 @@ for (const choiceInput of themeChoices) {
 applyTheme(themeFrom(document.documentElement.dataset.theme));
 
 function themeFrom(value: string | undefined): Theme {
-  return THEMES.includes(value as Theme) ? (value as Theme) : 'system';
-}
-
-function update(mutation: EntryMutation): void {
-  void save(applyEntryMutation(entries, mutation), { mutation });
+  return THEMES.find((theme) => theme === value) ?? 'system';
 }
 
 function render(): void {
@@ -377,69 +334,59 @@ function renderRow(entry: Entry, index: number): HTMLLIElement {
   scope.disabled = !loaded || saving;
   scope.setAttribute('aria-label', `Include subdomains of ${entry.domain}`);
   scope.addEventListener('change', () => {
-    update({ type: 'set-subdomains', id: entry.id, includeSubdomains: scope.checked });
+    void save({ type: 'set-subdomains', id: entry.id, includeSubdomains: scope.checked });
   });
 
   toggle.dataset.key = `${entry.id}:toggle`;
   toggle.disabled = !loaded || saving;
   toggle.setAttribute('aria-checked', String(entry.enabled));
   toggle.setAttribute('aria-label', `Block ${entry.domain}`);
-  toggle.addEventListener('click', () =>
-    update({ type: 'set-enabled', id: entry.id, enabled: !entry.enabled }),
-  );
+  toggle.addEventListener('click', () => {
+    void save({ type: 'set-enabled', id: entry.id, enabled: !entry.enabled });
+  });
 
-  bindRemove(remove, entry);
+  remove.dataset.key = `${entry.id}:remove`;
   remove.disabled = !loaded || saving;
+  confirmTwice(
+    remove,
+    { text: 'Remove', label: `Remove ${entry.domain}` },
+    { text: 'Confirm', label: `Confirm removal of ${entry.domain}` },
+    () => {
+      alreadyAnimated.delete(entry.id);
+      void save({ type: 'remove', id: entry.id });
+    },
+  );
   return row;
 }
 
-/** Two clicks ensure one misplaced click cannot drop an entry. */
-function bindRemove(button: HTMLButtonElement, entry: Entry): void {
+/** Two clicks ensure one misplaced click cannot drop an entry or the whole list. */
+function confirmTwice(
+  button: HTMLButtonElement,
+  idle: ButtonText,
+  armed: ButtonText,
+  onConfirm: () => void,
+): void {
+  const show = ({ text, label = text }: ButtonText): void => {
+    button.textContent = text;
+    button.setAttribute('aria-label', label);
+  };
   const disarm = (): void => {
     delete button.dataset.armed;
-    button.textContent = 'Remove';
-    button.setAttribute('aria-label', `Remove ${entry.domain}`);
+    show(idle);
   };
 
-  button.dataset.key = `${entry.id}:remove`;
-  button.setAttribute('aria-label', `Remove ${entry.domain}`);
+  disarm();
   button.addEventListener('click', () => {
-    if (button.dataset.armed !== undefined) {
-      disarm();
-      alreadyAnimated.delete(entry.id);
-      const mutation: EntryMutation = { type: 'remove', id: entry.id };
-      void save(applyEntryMutation(entries, mutation), { mutation });
+    if (button.dataset.armed === undefined) {
+      button.dataset.armed = '';
+      show(armed);
       return;
     }
-    button.dataset.armed = '';
-    button.textContent = 'Confirm';
-    button.setAttribute('aria-label', `Confirm removal of ${entry.domain}`);
+    disarm();
+    onConfirm();
   });
   button.addEventListener('blur', disarm);
   button.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') disarm();
-  });
-}
-
-function bindReset(): void {
-  const disarm = (): void => {
-    delete resetButton.dataset.armed;
-    resetButton.textContent = 'Reset blocklist';
-    resetButton.setAttribute('aria-label', 'Reset damaged blocklist');
-  };
-
-  resetButton.addEventListener('click', () => {
-    if (resetButton.dataset.armed !== undefined) {
-      disarm();
-      void resetBlocklist();
-      return;
-    }
-    resetButton.dataset.armed = '';
-    resetButton.textContent = 'Confirm reset';
-    resetButton.setAttribute('aria-label', 'Confirm reset of damaged blocklist');
-  });
-  resetButton.addEventListener('blur', disarm);
-  resetButton.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') disarm();
   });
 }
@@ -457,11 +404,8 @@ async function resetBlocklist(): Promise<void> {
     loaded = true;
   } catch (error) {
     loaded = false;
-    showStorageLoadError(
-      error instanceof MutationError && error.code === 'storage-update'
-        ? new StoredEntriesError()
-        : error,
-    );
+    // A reset that failed leaves the damaged list behind, and the way to repair it.
+    showStorageLoadError(error instanceof MutationError ? new StoredEntriesError() : error);
     saving = false;
     render();
     return;
@@ -470,10 +414,5 @@ async function resetBlocklist(): Promise<void> {
   saving = false;
   render();
   input.focus();
-  if (ruleError) return showEnforcementError(new RuleSyncError(ruleError));
-  try {
-    await reportEnforcement();
-  } catch (error) {
-    showEnforcementError(error);
-  }
+  await reportEnforcement(ruleError);
 }

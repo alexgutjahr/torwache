@@ -201,7 +201,7 @@ Two layers, because neither one catches everything:
 
 Entries with *include subdomains* use a `requestDomains` condition, which matches on label
 boundaries — `youtube.com` covers `m.youtube.com`, never `notyoutube.com`. Entries without it
-use an anchored `regexFilter` matching that host alone.
+add a `regexFilter` that accepts no other subdomain.
 
 `www` is always treated as the same site. Typing or pasting `www.youtube.com` stores
 `youtube.com`, and even a narrow entry for `youtube.com` covers `www.youtube.com`. Without
@@ -209,21 +209,22 @@ that, blocking `youtube.com` with subdomains off would quietly let YouTube throu
 `www` is the host it actually serves from.
 
 Redirects are covered too: every hop is its own request, so a redirect landing on a blocked
-host is stopped at that hop.
+host is stopped at that hop. If that host answers from its service worker cache instead, layer 2
+stops it where the redirect ends.
 
 Rules apply to page and iframe navigations, not to individual sub-resources. Blocking
 `youtube.com` does not break unrelated pages that merely link to it.
 
 ## Build from source
 
-Requires Node.js 24.
+Requires Node.js 24 or later.
 
 ```sh
 npm install
 npm run dev           # WXT opens Chrome with live extension reloads
 npm run build         # production extension in .output/chrome-mv3
 npm run check         # lint + strict typecheck + unit and Chrome tests
-npm run lint          # Biome
+npm run lint          # formatting, type-aware lint, unused and duplicated code
 npm run build:icons   # regenerate SVG and PNG icons from the shared DESIGN
 npm run screenshots   # regenerate the README and ignored Store images in Chrome
 npm run package       # checked WXT ZIP + .output/SHA256SUMS
@@ -244,9 +245,11 @@ extension/            typed source compiled by WXT
     options/          the blocklist UI
     blocked/          the page shown instead of a blocked site
     theme.ts          synchronous pre-paint theme selection
-  lib/domains.ts      PSL-aware parsing, matching, and rule building, unit tested
+  lib/domains.ts      parsing, matching, and rule building, unit tested
+  lib/domain-input.ts PSL-aware check of a domain someone adds, unit tested
   lib/store.ts        atomic mutations plus declarativeNetRequest synchronization
   lib/protocol.ts     versioned, validated manager/service-worker messages
+  lib/is-record.ts    the first check of anything read from storage or a message
   lib/dom.ts          typed element lookup
   lib/blocked-page.ts the blocked page's address, in one place
   lib/navigation-guard.ts stale-safe navigation sequencing, unit tested
@@ -265,8 +268,8 @@ entrypoints with Vite, and provisions an isolated Chrome profile during developm
 not ship a runtime framework: Chrome receives small browser-native JavaScript, HTML, CSS, and
 the local assets visible in `.output/chrome-mv3/`.
 
-The repository checks also run Biome's recommended rules, reject unused code, and exercise the
-unpacked extension in Chrome.
+The repository checks also run Oxlint with type information, reject unused and duplicated code,
+and exercise the unpacked extension in Chrome.
 
 ## Known limits
 

@@ -13,7 +13,9 @@ query(document, '#open', HTMLButtonElement).addEventListener('click', () => {
   void browser.runtime.openOptionsPage();
 });
 
-const entry = host ? findBlockerForHost(host, await readEntries()) : null;
+// The page has said what is blocked by now, so an unreadable list only costs it
+// the line that names the entry. The manager is where the damage is reported.
+const entry = findBlockerForHost(host, await readEntries().catch(() => []));
 if (entry) {
   query(document, '#matched', HTMLParagraphElement).textContent =
     `Matched your entry for ${describeScope(entry)}`;
