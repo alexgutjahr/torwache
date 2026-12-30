@@ -79,6 +79,64 @@ test('the unpacked extension manages and enforces a blocklist in Chrome', async 
   await manager.waitForFunction(() => document.activeElement?.id === 'domain');
 });
 
+test('a change leaves the keyboard focus where it was made', async () => {
+  const { manager } = await launchExtension();
+  await manager.type('#domain', 'blocked.test');
+
+  for (const { control, key, changed } of [
+    { control: '#domain', key: 'Enter', changed: ':placeholder-shown' },
+    { control: '[data-toggle]', key: 'Space', changed: '[aria-checked="false"]' },
+    { control: '[data-scope]', key: 'Space', changed: ':not(:checked)' },
+  ] as const) {
+    await manager.focus(control);
+    await manager.keyboard.press(key);
+    await manager.waitForFunction(
+      (selector) => document.querySelector(selector),
+      {},
+      `${control}${changed}:enabled`,
+    );
+    const focused = await manager.evaluate(
+      (selector) => document.activeElement?.matches(selector),
+      control,
+    );
+    assert.ok(focused, `${control} lost the focus`);
+  }
+});
+
+test('a report on one change raises no alarm about the next one', async () => {
+  const { manager } = await launchExtension();
+  await addDomain(manager, 'blocked.test');
+  await manager.waitForSelector('#enforcing::-p-text(enforcing 1)');
+
+  const alarmed = await manager.evaluate(async () => {
+    const hold = (lock: string) =>
+      new Promise<() => void>((held) => {
+        void navigator.locks.request(lock, () => new Promise<void>(held));
+      });
+    const toggle = async () => {
+      let button: HTMLButtonElement | null = null;
+      while (!(button = document.querySelector('[data-toggle]:enabled'))) {
+        await new Promise(requestAnimationFrame);
+      }
+      button.click();
+    };
+
+    // The first report has to wait for the rules, and the second change for the list.
+    const releaseRules = await hold('rules');
+    await toggle();
+    const releaseEntries = await hold('entries');
+    await toggle();
+    releaseRules();
+    await navigator.locks.request('rules', () => undefined);
+    await chrome.declarativeNetRequest.getDynamicRules();
+    const alert = document.querySelector('#status-dot[data-alert]');
+    releaseEntries();
+    return alert !== null;
+  });
+  assert.equal(alarmed, false);
+  await manager.waitForSelector('#enforcing::-p-text(enforcing 1)');
+});
+
 test('the manager repairs damaged storage and concurrent tabs preserve every change', async () => {
   const { browser, manager } = await launchExtension();
 
