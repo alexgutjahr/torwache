@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'vitest';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const TOKENS = readFileSync(join(ROOT, 'shared', 'styles', 'tokens.css'), 'utf8');
+const TOKENS = readFileSync(join(ROOT, 'extension', 'css', 'tokens.css'), 'utf8');
 const COMPONENTS = readFileSync(join(ROOT, 'extension', 'css', 'components.css'), 'utf8');
 
 function componentRule(selector: string): string {

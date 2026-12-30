@@ -17,7 +17,6 @@ test('release packaging is byte-for-byte reproducible', () => {
   try {
     cpSync(join(ROOT, 'package.json'), join(sandbox, 'package.json'));
     cpSync(join(ROOT, 'extension'), join(sandbox, 'extension'), { recursive: true });
-    cpSync(join(ROOT, 'shared'), join(sandbox, 'shared'), { recursive: true });
     cpSync(join(ROOT, 'wxt.config.ts'), join(sandbox, 'wxt.config.ts'));
     symlinkSync(join(ROOT, 'node_modules'), join(sandbox, 'node_modules'), 'dir');
 
