@@ -3,8 +3,7 @@
   "extends": "./tsconfig.extension.json",
   "compilerOptions": {
     "tsBuildInfoFile": "./node_modules/.cache/tsc/tools.tsbuildinfo",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "allowJs": true,
+    "lib": ["ES2025", "DOM", "DOM.Iterable"],
     "checkJs": true,
     "types": ["node"]
   },

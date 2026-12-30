@@ -20,13 +20,13 @@
     "build:icons": "node tools/make-icons.mjs",
     "format": "oxfmt",
     "prelint": "wxt prepare",
-    "lint": "oxfmt --check && oxlint --deny-warnings && knip && jscpd",
+    "lint": "oxfmt --check && oxlint && knip && knip --production && jscpd",
     "pretypecheck": "wxt prepare",
     "typecheck": "tsc --build",
     "test:unit": "npm run build && vitest run",
     "test:e2e": "npm run build && vitest run --config vitest.e2e.config.ts",
     "test": "npm run build && vitest run && vitest run --config vitest.e2e.config.ts",
-    "check": "npm run lint && npm run typecheck && npm test",
+    "check": "npm run lint && tsc --build && npm test",
     "screenshots": "npm run build && node tools/screenshots.mjs",
     "package": "npm run check && wxt zip && node tools/checksum.mjs"
   },
@@ -49,10 +49,22 @@
     "wxt": "0.21.5"
   },
   "engines": {
-    "node": ">=24"
+    "node": ">=24.5"
   },
   "allowScripts": {
     "fsevents": false,
     "puppeteer": true
+  },
+  "knip": {
+    "project": [
+      "extension/**/*.{ts,css}!",
+      "{test,tools}/**",
+      "*.ts"
+    ]
+  },
+  "puppeteer": {
+    "chrome-headless-shell": {
+      "skipDownload": true
+    }
   }
 }

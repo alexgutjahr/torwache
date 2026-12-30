@@ -16,7 +16,7 @@ interface GuardDependencies {
   showBlockedPage: (tabId: number, host: string) => Promise<unknown>;
 }
 
-export const BLOCKED_PAGE_ARRIVAL_MS = 250;
+const BLOCKED_PAGE_ARRIVAL_MS = 250;
 
 /**
  * Follows the latest top-level navigation per tab so a slow storage read for
@@ -27,9 +27,8 @@ export const BLOCKED_PAGE_ARRIVAL_MS = 250;
 export function createNavigationGuard({ isBlocked, showBlockedPage }: GuardDependencies) {
   const visits = new Map<number, Visit>();
 
-  function begin(navigation: Navigation): Promise<void> {
-    if (!isTopLevel(navigation)) return Promise.resolve();
-    return check(navigation.tabId, hostOf(navigation.url));
+  async function begin(navigation: Navigation): Promise<void> {
+    if (isTopLevel(navigation)) await check(navigation.tabId, hostOf(navigation.url));
   }
 
   /**
@@ -37,13 +36,13 @@ export function createNavigationGuard({ isBlocked, showBlockedPage }: GuardDepen
    * announce a server redirect as a navigation of its own, so this is the first
    * sight of a host that another one redirected to.
    */
-  function end(navigation: Navigation): Promise<void> {
-    if (!isTopLevel(navigation)) return Promise.resolve();
+  async function end(navigation: Navigation): Promise<void> {
+    if (!isTopLevel(navigation)) return;
     const { tabId } = navigation;
     const host = hostOf(navigation.url);
     const visit = visits.get(tabId);
-    if (visit?.host !== host) return check(tabId, host);
-    return visit.replaced ? ensureReplaced(tabId, visit) : Promise.resolve();
+    if (visit?.host !== host) await check(tabId, host);
+    else if (visit.replaced) await ensureReplaced(tabId, visit);
   }
 
   async function check(tabId: number, host: string | null): Promise<void> {

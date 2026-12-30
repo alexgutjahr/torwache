@@ -1,36 +1,29 @@
 import type { Browser } from 'wxt/browser';
 import { browser } from 'wxt/browser';
 
-import { buildRules, type Entry, toEntries } from './domains';
+import { buildRules, type Entry, toEntry } from './domains';
 import { isRecord } from './is-record';
-import type { EntryMutation, RuleErrorCode } from './protocol';
 
-export const ENTRIES_KEY = 'entries';
-export const ENTRIES_VERSION = 1 as const;
-const RULE_UPDATE_ATTEMPTS = 2;
+const ENTRIES_KEY = 'entries';
+const ENTRIES_VERSION = 1 as const;
 const CHROME_DEFAULT_RULE_PRIORITY = 1;
+
+export type EntryMutation =
+  | { type: 'add'; entry: Entry }
+  | { type: 'set-enabled'; id: string; enabled: boolean }
+  | { type: 'set-subdomains'; id: string; includeSubdomains: boolean }
+  | { type: 'remove'; id: string }
+  | { type: 'reset' };
 
 interface StoredEntries {
   version: typeof ENTRIES_VERSION;
   entries: readonly Entry[];
 }
 
-type CapacityErrorCode = Exclude<RuleErrorCode, 'rule-update'>;
-
 export class StoredEntriesError extends Error {
   constructor() {
     super('The stored blocklist has an unsupported or damaged format.');
     this.name = 'StoredEntriesError';
-  }
-}
-
-export class RuleCapacityError extends Error {
-  readonly code: CapacityErrorCode;
-
-  constructor(code: CapacityErrorCode, message: string) {
-    super(message);
-    this.name = 'RuleCapacityError';
-    this.code = code;
   }
 }
 
@@ -48,17 +41,17 @@ export async function readEntries(): Promise<Entry[]> {
   return entriesFromStorage(value);
 }
 
-export async function writeEntries(entries: readonly Entry[]): Promise<void> {
+async function writeEntries(entries: readonly Entry[]): Promise<void> {
   const value: StoredEntries = { version: ENTRIES_VERSION, entries };
   await browser.storage.local.set({ [ENTRIES_KEY]: value });
 }
 
-export function entriesFromStorage(value: unknown): Entry[] {
+function entriesFromStorage(value: unknown): Entry[] {
   if (value === undefined) return [];
 
   if (isRecord(value) && value.version === ENTRIES_VERSION && Array.isArray(value.entries)) {
-    const entries = toEntries(value.entries);
-    if (entries.length === value.entries.length) return entries;
+    const entries = value.entries.map(toEntry);
+    if (entries.every((entry) => entry !== null)) return entries;
   }
 
   throw new StoredEntriesError();
@@ -69,9 +62,8 @@ export function watchEntries(
   onEntries: (entries: Entry[]) => void,
   onUnreadable: (error: unknown) => void,
 ): void {
-  browser.storage.onChanged.addListener((changes, area) => {
-    const changed = changes[ENTRIES_KEY];
-    if (area !== 'local' || !changed) return;
+  browser.storage.local.onChanged.addListener(({ [ENTRIES_KEY]: changed }) => {
+    if (!changed) return;
 
     let entries: Entry[];
     try {
@@ -127,17 +119,14 @@ export function applyEntryMutation(
   }
 }
 
-/** Writes a mutation against fresh storage; reset also repairs damaged storage. */
-export async function mutateEntries(mutation: EntryMutation): Promise<Entry[]> {
-  if (mutation.type === 'reset') {
-    await writeEntries([]);
-    return [];
-  }
-
-  const current = await readEntries();
-  const next = applyEntryMutation(current, mutation);
-  if (next !== current) await writeEntries(next);
-  return [...next];
+/** Applies a mutation to fresh storage, one at a time across every open manager. */
+export async function mutateEntries(mutation: EntryMutation): Promise<void> {
+  await navigator.locks.request('entries', async () => {
+    // A reset has to work on a damaged list.
+    const current = mutation.type === 'reset' ? [] : await readEntries();
+    const next = applyEntryMutation(current, mutation);
+    if (next !== current) await writeEntries(next);
+  });
 }
 
 function updateEntry(
@@ -155,28 +144,17 @@ function updateEntry(
   return next;
 }
 
-/**
- * Replaces the whole dynamic ruleset atomically. A failed write is retried from
- * fresh storage, so a retry cannot restore an older list.
- */
+/** Brings Chrome's rules in line with the stored list, one context at a time. */
 export async function syncRules(): Promise<void> {
-  let lastError: unknown;
-
-  for (let attempt = 0; attempt < RULE_UPDATE_ATTEMPTS; attempt++) {
+  await navigator.locks.request('rules', async () => {
     const desired = buildRules(await readEntries());
-    assertRuleCapacity(desired);
     const existing = await browser.declarativeNetRequest.getDynamicRules();
     if (rulesMatch(existing, desired)) return;
-
-    try {
-      await replace(existing, desired);
-      return;
-    } catch (error) {
-      lastError = error;
-    }
-  }
-
-  throw lastError ?? new Error('Chrome did not update the dynamic ruleset.');
+    await browser.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds: existing.map(({ id }) => id),
+      addRules: desired,
+    });
+  });
 }
 
 /** Compares exact torwache-owned content, not merely the number of rules. */
@@ -201,33 +179,4 @@ function signature(rules: readonly Browser.declarativeNetRequest.Rule[]): string
         rule.condition.resourceTypes ?? null,
       ]),
   );
-}
-
-function assertRuleCapacity(rules: readonly Browser.declarativeNetRequest.Rule[]): void {
-  const { MAX_NUMBER_OF_DYNAMIC_RULES: dynamicLimit, MAX_NUMBER_OF_REGEX_RULES: regexLimit } =
-    browser.declarativeNetRequest;
-  const regexCount = rules.filter((rule) => rule.condition.regexFilter !== undefined).length;
-
-  if (rules.length > dynamicLimit) {
-    throw new RuleCapacityError(
-      'dynamic-rule-limit',
-      `Chrome allows at most ${dynamicLimit} dynamic block rules.`,
-    );
-  }
-  if (regexCount > regexLimit) {
-    throw new RuleCapacityError(
-      'regex-rule-limit',
-      `Chrome allows at most ${regexLimit} narrow domain rules. Enable subdomains or remove entries.`,
-    );
-  }
-}
-
-async function replace(
-  existing: readonly Browser.declarativeNetRequest.Rule[],
-  desired: readonly Browser.declarativeNetRequest.Rule[],
-): Promise<void> {
-  await browser.declarativeNetRequest.updateDynamicRules({
-    removeRuleIds: existing.map((rule) => rule.id),
-    addRules: [...desired],
-  });
 }

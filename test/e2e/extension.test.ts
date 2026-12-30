@@ -1,80 +1,36 @@
 import assert from 'node:assert/strict';
 import type { Page } from 'puppeteer';
-import { expect, test } from 'vitest';
-import type { browser as BrowserApi } from 'wxt/browser';
+import { test } from 'vitest';
 
-import { CHROME_TIMEOUT, expectBlockedPage, launchExtension, visit } from '../support/chrome';
+import { expectBlockedPage, launchExtension, visit, waitForEntries } from '../support/chrome';
 import { startSites } from '../support/sites';
 
-declare const chrome: typeof BrowserApi;
-
-interface ExtensionStorage {
-  entries?: { version: number; entries: Array<{ domain: string }> };
-}
-
-type StorageGetKeys = string | string[] | null | undefined;
-type StorageItems = Record<string, unknown>;
-
-async function clickWhenReady(page: Page, selector: string): Promise<void> {
-  await page.locator(selector).setTimeout(CHROME_TIMEOUT).click();
-}
-
-async function waitUntilEditable(manager: Page): Promise<void> {
-  await manager.waitForFunction(
-    () => !document.querySelector('#domain')?.hasAttribute('disabled'),
-    { timeout: CHROME_TIMEOUT },
-  );
-}
-
 async function addDomain(manager: Page, domain: string): Promise<void> {
-  await waitUntilEditable(manager);
-  await manager.type('#domain', domain);
-  await manager.click('#add-form button[type="submit"]');
-}
-
-/** Waits until the stored list and Chrome's rules both hold this many entries. */
-async function waitForEntries(manager: Page, count: number): Promise<void> {
-  await manager.waitForFunction(
-    async (expected) => {
-      const { entries } = await chrome.storage.local.get<ExtensionStorage>('entries');
-      const rules = await chrome.declarativeNetRequest.getDynamicRules();
-      return (
-        entries?.version === 1 &&
-        entries.entries.length === expected &&
-        rules.length === expected
-      );
-    },
-    { timeout: CHROME_TIMEOUT },
-    count,
-  );
+  await manager.locator('#domain').fill(domain);
+  await manager.locator('#add-form button').click();
 }
 
 /**
- * Rule state is written by the service worker while the page re-renders the row
- * independently. Waiting only on the rules can hand the next click a node that
- * is about to be replaced, so wait for the row to settle too.
+ * The rules can follow a change before the page has rendered the row again.
+ * Waiting only on the rules can hand the next click a node that is about to be
+ * replaced, so wait for the row to settle too.
  */
 async function toggleEntry(manager: Page, enabled: boolean): Promise<void> {
-  await clickWhenReady(manager, '[data-toggle]');
+  await manager.locator('[data-toggle]').click();
   await manager.waitForFunction(
     async (expected) =>
       document.querySelector('[data-toggle]')?.getAttribute('aria-checked') ===
         String(expected) &&
       (await chrome.declarativeNetRequest.getDynamicRules()).length === Number(expected),
-    { timeout: CHROME_TIMEOUT },
+    {},
     enabled,
   );
 }
 
 /** Waits until the manager locks the list, says why, and offers one way to recover. */
 async function expectRecovery(manager: Page, button: string, reason: RegExp): Promise<void> {
-  await manager.waitForFunction(
-    (selector) =>
-      !document.querySelector(selector)?.hasAttribute('hidden') &&
-      document.querySelector('#domain')?.hasAttribute('disabled'),
-    { timeout: CHROME_TIMEOUT },
-    button,
-  );
+  await manager.waitForSelector('#domain:disabled');
+  await manager.waitForSelector(button, { visible: true });
   assert.match(await manager.$eval('#enforcing', (node) => node.textContent), reason);
 }
 
@@ -104,22 +60,11 @@ test('the unpacked extension manages and enforces a blocklist in Chrome', async 
 
   await manager.focus('[data-theme-choice="system"]');
   await manager.keyboard.press('ArrowRight');
-  await manager.waitForFunction(() => document.documentElement.dataset.theme === 'dark', {
-    timeout: CHROME_TIMEOUT,
-  });
-  assert.equal(
-    await manager.$eval(
-      '[data-theme-choice="dark"]',
-      (input) => input instanceof HTMLInputElement && input.checked,
-    ),
-    true,
-  );
+  await manager.waitForSelector('[data-theme="dark"]');
+  await manager.waitForSelector('[data-theme-choice="dark"]:checked');
 
-  await clickWhenReady(manager, '[data-remove]');
-  const confirmation = await manager.$eval('[data-remove]', (button) => {
-    if (!(button instanceof HTMLButtonElement)) {
-      throw new Error('remove control is not a button');
-    }
+  await manager.locator('[data-remove]').click();
+  const confirmation = await manager.$eval('button[data-remove]', (button) => {
     const state = { label: button.getAttribute('aria-label'), text: button.textContent };
     // Inspect and confirm in one browser task: the button returns to Remove
     // as soon as it loses focus.
@@ -131,43 +76,38 @@ test('the unpacked extension manages and enforces a blocklist in Chrome', async 
     text: 'Confirm',
   });
   await waitForEntries(manager, 0);
-  await manager.waitForFunction(() => document.activeElement?.id === 'domain', {
-    timeout: CHROME_TIMEOUT,
-  });
+  await manager.waitForFunction(() => document.activeElement?.id === 'domain');
 });
 
 test('the manager repairs damaged storage and concurrent tabs preserve every change', async () => {
   const { browser, manager } = await launchExtension();
 
   await manager.evaluateOnNewDocument(() => {
-    const original = chrome.storage.local.get.bind(chrome.storage.local) as (
-      keys?: StorageGetKeys,
-    ) => Promise<StorageItems>;
-    let fail = true;
-    Reflect.set(chrome.storage.local, 'get', async (keys?: StorageGetKeys) => {
-      if (fail) {
-        fail = false;
-        throw new Error('simulated initial read failure');
-      }
-      return original(keys);
-    });
+    const { local } = chrome.storage;
+    const get = local.get.bind(local);
+    local.get = () => {
+      local.get = get;
+      return Promise.reject(new Error('simulated initial read failure'));
+    };
   });
   await manager.reload();
 
   await expectRecovery(manager, '#retry-storage', /could not be loaded/);
-  await clickWhenReady(manager, '#retry-storage');
+  await manager.locator('#retry-storage').click();
   await addDomain(manager, 'stale.example');
-  await waitForEntries(manager, 1);
-  await waitUntilEditable(manager);
-  await manager.waitForFunction(
-    () => document.querySelector('#enforcing')?.textContent.includes('enforcing 1'),
-    { timeout: CHROME_TIMEOUT },
-  );
+  await manager.waitForSelector('#enforcing::-p-text(enforcing 1)');
 
   // A damaged or future-version envelope must not leave an uneditable list
-  // while Chrome silently keeps enforcing the old rule.
+  // while Chrome silently keeps enforcing the old rule. Here it turns up while
+  // the page still waits to report on the list before it, and that late report
+  // must not take away the way to recover.
   await manager.evaluate(async () => {
-    await chrome.storage.local.set({ entries: { version: 999, entries: [] } });
+    await navigator.locks.request('rules', async () => {
+      for (const version of [1, 999]) {
+        await chrome.storage.local.set({ entries: { version, entries: [] } });
+      }
+    });
+    await navigator.locks.request('rules', () => undefined);
   });
   await expectRecovery(manager, '#reset-storage', /damaged/);
   const blocked = await browser.newPage();
@@ -179,18 +119,18 @@ test('the manager repairs damaged storage and concurrent tabs preserve every cha
   await blocked.evaluate(`import('${script}').then(() => undefined)`);
   await manager.bringToFront();
 
-  await clickWhenReady(manager, 'aria/Reset blocklist');
+  await manager.locator('aria/Reset blocklist').click();
   assert.equal(
     await manager.$eval('#reset-storage', (button) => button.textContent),
     'Confirm reset',
   );
-  await clickWhenReady(manager, 'aria/Confirm reset');
+  await manager.locator('aria/Confirm reset').click();
   await waitForEntries(manager, 0);
-  await waitUntilEditable(manager);
+  await manager.waitForSelector('#domain:enabled');
 
   const secondManager = await browser.newPage();
   await secondManager.goto(manager.url());
-  await waitUntilEditable(secondManager);
+  await secondManager.waitForSelector('#domain:enabled');
 
   const managers = [
     { page: manager, domain: 'example.com' },
@@ -198,27 +138,14 @@ test('the manager repairs damaged storage and concurrent tabs preserve every cha
   ];
   for (const { page, domain } of managers) await page.type('#domain', domain);
   await Promise.all(
-    managers.map(({ page }) =>
-      page.$eval('#add-form', (form) => {
-        if (!(form instanceof HTMLFormElement)) throw new Error('add form is missing');
-        form.requestSubmit();
-      }),
-    ),
+    managers.map(({ page }) => page.$eval('form', (form) => form.requestSubmit())),
   );
   for (const { page } of managers) {
-    await expect
-      .poll(() => page.$eval('#add-form button', (button) => button.hasAttribute('disabled')), {
-        timeout: CHROME_TIMEOUT,
-      })
-      .toBe(false);
+    await page.bringToFront();
+    await page.waitForSelector('#enforcing::-p-text(enforcing 2)');
+    const listed = await page.$$eval('#list [data-domain]', (nodes) =>
+      nodes.map((node) => node.textContent),
+    );
+    assert.deepEqual(listed.sort(), ['example.com', 'example.org']);
   }
-
-  const finalState = await manager.evaluate(async () => {
-    const { entries } = await chrome.storage.local.get<ExtensionStorage>('entries');
-    return {
-      domains: entries?.entries.map(({ domain }) => domain).sort(),
-      rules: (await chrome.declarativeNetRequest.getDynamicRules()).length,
-    };
-  });
-  assert.deepEqual(finalState, { domains: ['example.com', 'example.org'], rules: 2 });
 });

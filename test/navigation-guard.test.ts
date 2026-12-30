@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
-import {
-  BLOCKED_PAGE_ARRIVAL_MS,
-  createNavigationGuard,
-  type Navigation,
-} from '../extension/lib/navigation-guard';
+import { createNavigationGuard, type Navigation } from '../extension/lib/navigation-guard';
 
 const BLOCKED_PAGE = 'chrome-extension://example/blocked.html?host=youtube.com';
 
@@ -34,7 +30,7 @@ async function interruptedVisit() {
   assert.deepEqual(redirects, ['youtube.com']);
 
   const settle = async () => {
-    await vi.advanceTimersByTimeAsync(BLOCKED_PAGE_ARRIVAL_MS);
+    await vi.runAllTimersAsync();
     await error;
   };
   return { guard, redirects, blocked, settle };
@@ -44,10 +40,7 @@ beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
 
 test('a slow check cannot redirect a newer allowed navigation', async () => {
-  let releaseCheck: () => void = () => undefined;
-  const checkReady = new Promise<void>((resolve) => {
-    releaseCheck = resolve;
-  });
+  const { promise: checkReady, resolve: releaseCheck } = Promise.withResolvers<void>();
   const redirects: string[] = [];
   const guard = createNavigationGuard({
     isBlocked: async (host) => {

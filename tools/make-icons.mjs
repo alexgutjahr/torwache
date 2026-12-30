@@ -1,16 +1,15 @@
 /**
  * Renders the torwache icons straight to PNG, no image libraries needed.
- * Shape: the dark arched-gate tile used by the website and extension UI.
+ * Shape: the dark arched-gate tile used by the extension UI.
  *
  *   node tools/make-icons.mjs
  */
 
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { deflateSync } from 'node:zlib';
+import { join } from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
 
-const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'extension', 'public', 'icons');
+const OUT = join(import.meta.dirname, '..', 'extension', 'public', 'icons');
 const SIZES = [16, 32, 48, 128];
 const SUPERSAMPLE = 4;
 const STORE_ICON_SIZE = 128;
@@ -194,19 +193,6 @@ function render(size, padding = 0) {
 }
 
 // --- PNG container ----------------------------------------------------------
-
-const CRC_TABLE = Int32Array.from({ length: 256 }, (_, n) => {
-  let c = n;
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  return c;
-});
-
-/** @param {Buffer} buf */
-function crc32(buf) {
-  let c = -1;
-  for (const byte of buf) c = (CRC_TABLE[(c ^ byte) & 0xff] ?? 0) ^ (c >>> 8);
-  return (c ^ -1) >>> 0;
-}
 
 /** @param {string} type @param {Buffer} data */
 function chunk(type, data) {

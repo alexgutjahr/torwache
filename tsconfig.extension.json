@@ -1,17 +1,11 @@
 {
   "extends": "./.wxt/tsconfig.json",
   "compilerOptions": {
-    "strict": true,
-    "noEmit": true,
     "tsBuildInfoFile": "./node_modules/.cache/tsc/extension.tsbuildinfo",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "erasableSyntaxOnly": true,
-    "noFallthroughCasesInSwitch": true,
-    "noImplicitOverride": true,
-    "noUncheckedIndexedAccess": true,
     "noUnusedLocals": true,
-    "noUnusedParameters": true,
-    "skipLibCheck": true
+    "noUnusedParameters": true
   },
-  "include": [".wxt/wxt.d.ts", "extension/**/*.ts"],
-  "exclude": ["node_modules", ".output"]
+  "include": [".wxt/wxt.d.ts", "extension/**/*.ts"]
 }

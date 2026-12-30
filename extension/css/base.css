@@ -1,21 +1,21 @@
 @layer base {
   html {
-    background-color: var(--bx-bg);
+    background-color: var(--color-bg);
   }
 
   body {
-    color: var(--bx-fg);
+    color: var(--color-fg);
     -webkit-font-smoothing: antialiased;
   }
 
   :focus-visible {
-    outline: 2px solid var(--bx-accent);
+    outline: 2px solid var(--color-accent);
     outline-offset: 2px;
   }
 
   ::selection {
-    background: var(--bx-soft);
-    color: var(--bx-fg);
+    background: var(--color-soft);
+    color: var(--color-fg);
   }
 }
 
