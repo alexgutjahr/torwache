@@ -1,25 +1,23 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { test } from 'vitest';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = join(import.meta.dirname, '..');
 const TOKENS = readFileSync(join(ROOT, 'extension', 'css', 'tokens.css'), 'utf8');
 const COMPONENTS = readFileSync(join(ROOT, 'extension', 'css', 'components.css'), 'utf8');
 
 function componentRule(selector: string): string {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = COMPONENTS.match(new RegExp(`${escaped}\\s*\\{([^}]+)\\}`));
+  const match = COMPONENTS.match(new RegExp(`${RegExp.escape(selector)}\\s*\\{([^}]+)\\}`));
   assert.ok(match?.[1], `missing component rule ${selector}`);
   return match[1];
 }
 
 function themeColours(name: string): readonly [string, string] {
   const match = TOKENS.match(
-    new RegExp(`--bx-${name}:\\s*light-dark\\((#[0-9a-f]{6}),\\s*(#[0-9a-f]{6})\\)`, 'i'),
+    new RegExp(`--color-${name}:\\s*light-dark\\((#[0-9a-f]{6}),\\s*(#[0-9a-f]{6})\\)`, 'i'),
   );
-  assert.ok(match?.[1] && match[2], `missing light-dark token --bx-${name}`);
+  assert.ok(match?.[1] && match[2], `missing light-dark token --color-${name}`);
   return [match[1], match[2]];
 }
 

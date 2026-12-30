@@ -2,15 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 
 import {
+  blockedDomains,
   buildRules,
   describeScope,
   type Entry,
-  entryCovers,
-  findBlocker,
+  findBlockerForHost,
   hostOf,
-  normalizeDomain,
-  rulesBlockHost,
-  toEntries,
+  rulesBlock,
+  toEntry,
 } from '../extension/lib/domains';
 
 const entry = (domain: string, includeSubdomains = true, enabled = true): Entry => ({
@@ -20,57 +19,31 @@ const entry = (domain: string, includeSubdomains = true, enabled = true): Entry 
   enabled,
 });
 
-test('normalizeDomain strips everything that is not the host', () => {
-  const cases = {
-    'youtube.com': 'youtube.com',
-    '  YouTube.COM  ': 'youtube.com',
-    'https://www.youtube.com/watch?v=abc#t=1': 'youtube.com',
-    'http://youtube.com/': 'youtube.com',
-    '//youtube.com': 'youtube.com',
-    'youtube.com:8080': 'youtube.com',
-    'user:pw@youtube.com': 'youtube.com',
-    'youtube.com.': 'youtube.com',
-    'news.ycombinator.com': 'news.ycombinator.com',
-    '1.2.3.4': '1.2.3.4',
-  };
-  for (const [input, expected] of Object.entries(cases)) {
-    assert.deepEqual(normalizeDomain(input), { domain: expected }, `for ${input}`);
-  }
-});
-
-test('normalizeDomain drops a leading www, but never the whole domain', () => {
-  assert.deepEqual(normalizeDomain('www.youtube.com'), { domain: 'youtube.com' });
-  assert.deepEqual(normalizeDomain('WWW.YouTube.com/feed'), { domain: 'youtube.com' });
-  // only when something sensible is left
-  assert.deepEqual(normalizeDomain('www.com'), { domain: 'www.com' });
-  // and only the leading label
-  assert.deepEqual(normalizeDomain('a.www.example.com'), { domain: 'a.www.example.com' });
-});
-
-test('normalizeDomain converts internationalised names to punycode', () => {
-  assert.deepEqual(normalizeDomain('münchen.de'), { domain: 'xn--mnchen-3ya.de' });
-});
-
-test('normalizeDomain rejects input that is not a domain', () => {
-  for (const bad of ['', '   ', 'youtube', 'you tube.com', '...', 'a..b', '-x.com', 'x-.com']) {
-    assert.ok('error' in normalizeDomain(bad), `expected "${bad}" to be rejected`);
-  }
-});
-
-test('toEntries drops anything that is not a well formed entry', () => {
-  assert.deepEqual(toEntries(undefined), []);
-  assert.deepEqual(toEntries('nonsense'), []);
-  assert.deepEqual(toEntries([null, 42, {}, { domain: 'youtube.com' }]), []);
-
+test('toEntry refuses anything that is not a well formed entry', () => {
   const good = entry('youtube.com');
-  assert.deepEqual(toEntries([good, { domain: 'half.com' }]), [good]);
-  assert.deepEqual(toEntries([{ ...good, domain: 'YouTube.com' }]), []);
-  assert.deepEqual(toEntries([{ ...good, createdAt: 0 }]), [good], 'legacy fields are removed');
+  for (const bad of [
+    undefined,
+    null,
+    42,
+    {},
+    { domain: 'youtube.com' },
+    { ...good, id: '' },
+    { ...good, enabled: 'yes' },
+    { ...good, includeSubdomains: undefined },
+    { ...good, domain: 'YouTube.com' },
+    { ...good, domain: 'youtube' },
+    { ...good, domain: 'münchen.de' },
+    { ...good, domain: 'https://youtube.com/' },
+    { ...good, domain: `${'a'.repeat(64)}.com` },
+    { ...good, domain: `${'a.'.repeat(126)}com` },
+  ]) {
+    assert.equal(toEntry(bad), null);
+  }
+  assert.deepEqual(toEntry({ ...good, createdAt: 0 }), good, 'legacy fields are removed');
 });
 
 test('a saved entry stays valid when its domain becomes a public suffix', () => {
-  const saved = [entry('youtube.com'), entry('github.io')];
-  assert.deepEqual(toEntries(saved), saved);
+  assert.deepEqual(toEntry(entry('github.io')), entry('github.io'));
 });
 
 test('hostOf only accepts http(s)', () => {
@@ -82,47 +55,27 @@ test('hostOf only accepts http(s)', () => {
 });
 
 test('subdomain scope matches on label boundaries only', () => {
+  const covers = (blocked: Entry, host: string) => findBlockerForHost(host, [blocked]) !== null;
+
   const wide = entry('youtube.com', true);
-  assert.ok(entryCovers(wide, 'youtube.com'));
-  assert.ok(entryCovers(wide, 'm.youtube.com'));
-  assert.ok(entryCovers(wide, 'a.b.youtube.com'));
-  assert.ok(!entryCovers(wide, 'notyoutube.com'));
-  assert.ok(!entryCovers(wide, 'youtube.com.evil.example'));
+  assert.ok(covers(wide, 'youtube.com'));
+  assert.ok(covers(wide, 'm.youtube.com'));
+  assert.ok(covers(wide, 'a.b.youtube.com'));
+  assert.ok(!covers(wide, 'notyoutube.com'));
+  assert.ok(!covers(wide, 'youtube.com.evil.example'));
 
   const exact = entry('youtube.com', false);
-  assert.ok(entryCovers(exact, 'youtube.com'));
-  assert.ok(!entryCovers(exact, 'm.youtube.com'));
+  assert.ok(covers(exact, 'youtube.com'));
+  assert.ok(!covers(exact, 'm.youtube.com'));
   // www is the same site, so a narrow entry still covers it
-  assert.ok(entryCovers(exact, 'www.youtube.com'));
-  assert.ok(!entryCovers(exact, 'www.m.youtube.com'));
+  assert.ok(covers(exact, 'www.youtube.com'));
+  assert.ok(!covers(exact, 'www.m.youtube.com'));
 });
 
-test('findBlocker ignores deactivated entries', () => {
-  const entries = [entry('youtube.com', true, false), entry('reddit.com', true, true)];
-  assert.equal(findBlocker('https://m.youtube.com/', entries), null);
-  assert.equal(findBlocker('https://old.reddit.com/', entries)?.domain, 'reddit.com');
-  assert.equal(findBlocker('https://example.com/', entries), null);
-});
-
-test('the extension can never block its own pages, whatever is on the list', () => {
-  // Locking someone out of the blocklist would make the list unremovable.
-  const entries = [entry('youtube.com', true), entry('google.com', true)];
-  for (const url of [
-    'chrome-extension://abcdefghijklmnopabcdefghijklmnop/options.html',
-    'chrome-extension://abcdefghijklmnopabcdefghijklmnop/blocked.html?host=youtube.com',
-    'chrome://extensions',
-    'about:blank',
-  ]) {
-    assert.equal(findBlocker(url, entries), null, `must not block ${url}`);
-  }
-});
-
-test('an extension id cannot be added as a domain', () => {
-  assert.ok('error' in normalizeDomain('abcdefghijklmnopabcdefghijklmnop'));
-  assert.ok(
-    'error' in
-      normalizeDomain('chrome-extension://abcdefghijklmnopabcdefghijklmnop/options.html'),
-  );
+test('a paused entry blocks nothing', () => {
+  const entries = [entry('youtube.com', true, false), entry('reddit.com')];
+  assert.equal(findBlockerForHost('m.youtube.com', entries), null);
+  assert.equal(findBlockerForHost('old.reddit.com', entries)?.domain, 'reddit.com');
 });
 
 test('describeScope says what an entry covers', () => {
@@ -130,7 +83,7 @@ test('describeScope says what an entry covers', () => {
   assert.equal(describeScope(entry('youtube.com', false)), 'youtube.com');
 });
 
-test('buildRules emits one blocking rule per active entry, ids from 1', () => {
+test('buildRules blocks every active entry in pages and frames, ids from 1', () => {
   const rules = buildRules([
     entry('youtube.com', true),
     entry('paused.com', true, false),
@@ -158,18 +111,18 @@ test('buildRules emits one blocking rule per active entry, ids from 1', () => {
   assert.ok(rules[1]?.condition.regexFilter);
 });
 
-/** What Chrome does with a rule: every condition has to match. */
-function ruleBlocks(domain: string, url: string): boolean {
-  const condition = buildRules([entry(domain, false)])[0]?.condition;
-  assert.ok(condition?.regexFilter && condition.requestDomains);
-  const { hostname } = new URL(url);
-  return (
-    condition.requestDomains.some((d) => hostname === d || hostname.endsWith(`.${d}`)) &&
-    new RegExp(condition.regexFilter).test(url)
+test('entries share rules, so a long list stays below the rule limits of Chrome', () => {
+  const entries = Array.from({ length: 5_000 }, (_, index) =>
+    entry(`site${index}.example`, index % 2 === 0),
   );
-}
+  const rules = buildRules(entries);
+  assert.equal(rules.length, 2);
+  assert.deepEqual(blockedDomains(rules).sort(), entries.map(({ domain }) => domain).sort());
+});
 
 test('a narrow rule matches its host and www, and no other subdomain', () => {
+  const blocks = (domain: string, url: string) =>
+    rulesBlock(buildRules([entry(domain, false)]), url);
   for (const url of [
     'https://youtube.com/',
     'http://youtube.com/watch?v=1',
@@ -180,7 +133,7 @@ test('a narrow rule matches its host and www, and no other subdomain', () => {
     'https://www.youtube.com/watch?v=1',
     'https://me:secret@youtube.com/',
   ]) {
-    assert.ok(ruleBlocks('youtube.com', url), `expected to block ${url}`);
+    assert.ok(blocks('youtube.com', url), `expected to block ${url}`);
   }
 
   for (const url of [
@@ -194,12 +147,12 @@ test('a narrow rule matches its host and www, and no other subdomain', () => {
     'https://notyoutube.com/',
     'https://evil.example/?r=https://youtube.com/',
   ]) {
-    assert.ok(!ruleBlocks('youtube.com', url), `expected NOT to block ${url}`);
+    assert.ok(!blocks('youtube.com', url), `expected NOT to block ${url}`);
   }
 
-  assert.ok(ruleBlocks('news.example.co.uk', 'https://www.news.example.co.uk/'));
-  assert.ok(!ruleBlocks('news.example.co.uk', 'https://old.news.example.co.uk/'));
-  assert.ok(ruleBlocks('1.2.3.4', 'http://1.2.3.4/'));
+  assert.ok(blocks('news.example.co.uk', 'https://www.news.example.co.uk/'));
+  assert.ok(!blocks('news.example.co.uk', 'https://old.news.example.co.uk/'));
+  assert.ok(blocks('1.2.3.4', 'http://1.2.3.4/'));
 });
 
 test('the expression of a narrow rule does not grow with its domain', () => {
@@ -214,12 +167,12 @@ test('the expression of a narrow rule does not grow with its domain', () => {
 test('last-known rules can safely answer navigation checks when storage is unavailable', () => {
   const rules = buildRules([entry('youtube.com', true), entry('reddit.com', false)]);
 
-  assert.equal(rulesBlockHost(rules, 'm.youtube.com'), true);
-  assert.equal(rulesBlockHost(rules, 'notyoutube.com'), false);
-  assert.equal(rulesBlockHost(rules, 'reddit.com'), true);
-  assert.equal(rulesBlockHost(rules, 'www.reddit.com'), true);
-  assert.equal(rulesBlockHost(rules, 'old.reddit.com'), false);
-  assert.equal(rulesBlockHost(rules, 'example.com'), false);
+  assert.equal(rulesBlock(rules, 'https://m.youtube.com/'), true);
+  assert.equal(rulesBlock(rules, 'https://notyoutube.com/'), false);
+  assert.equal(rulesBlock(rules, 'https://reddit.com/'), true);
+  assert.equal(rulesBlock(rules, 'https://www.reddit.com/'), true);
+  assert.equal(rulesBlock(rules, 'https://old.reddit.com/'), false);
+  assert.equal(rulesBlock(rules, 'https://example.com/'), false);
 });
 
 test('the rules of an earlier version still answer until they are replaced', () => {
@@ -227,6 +180,6 @@ test('the rules of an earlier version still answer until they are replaced', () 
   assert.ok(rule);
   rule.condition = { regexFilter: '^https?://(?:www\\.)?reddit\\.com(?::\\d+)?(?:[/?#]|$)' };
 
-  assert.equal(rulesBlockHost([rule], 'www.reddit.com'), true);
-  assert.equal(rulesBlockHost([rule], 'old.reddit.com'), false);
+  assert.equal(rulesBlock([rule], 'https://www.reddit.com/'), true);
+  assert.equal(rulesBlock([rule], 'https://old.reddit.com/'), false);
 });

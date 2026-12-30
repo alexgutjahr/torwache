@@ -2,10 +2,7 @@
   "path": ["extension", "test", "tools"],
   "format": ["typescript", "javascript"],
   "crossFormats": "js-ts",
-  "ignorePattern": [
-    "(?ms)^import\\b[^;]*?\\bfrom\\s+'[^'\\n]*';",
-    "(?m)^import\\s+'[^'\\n]*';$"
-  ],
+  "ignorePattern": ["(?ms)^import\\b[^;]*?\\bfrom\\s+'[^'\\n]*';"],
   "mode": "weak",
   "minTokens": 40,
   "minLines": 4,
