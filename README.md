@@ -2,7 +2,7 @@
 
 A dead-simple website blocker for Chrome.
 
-Official website: [torwache.com](https://torwache.com/)
+Official website: [www.torwache.com](https://www.torwache.com/)
 
 No tracking. No syncing. No accounts. No onboarding flow. No "upgrade to Pro to unlock
 5 more sites". No nonsense. You give it a list of domains, it stops them from opening.
@@ -12,7 +12,7 @@ That is the entire product today.
 page content, load remote code, or make background network requests. Navigation URLs are checked
 locally: paths, queries, fragments, and credentials are discarded synchronously; the hostname is
 used for the current check and never written to extension storage or transmitted. See the
-[privacy policy](https://torwache.com/privacy/#extension).</sub>
+[privacy policy](https://www.torwache.com/privacy#extension).</sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/manager-dark.png">
@@ -97,7 +97,7 @@ The code immediately reduces each URL to its hostname; paths, queries, fragments
 do not survive the synchronous parse. The hostname is used in memory for the current check and,
 when blocked, shown on the local blocked page. torwache never writes browsing history to extension
 storage or transmits it. The full details are in the
-[privacy policy](https://torwache.com/privacy/#extension).
+[privacy policy](https://www.torwache.com/privacy#extension).
 
 **Will an update wipe my blocklist?**
 No, as long as you unzip over the same folder. Chrome derives an unpacked extension's id

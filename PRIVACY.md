@@ -17,12 +17,12 @@ Represented by Alexander Gutjahr. Privacy contact:
 The extension's source code is public in
 [the torwache repository](https://github.com/alexgutjahr/torwache). The torwache.com website is a
 separate surface with different data practices, described in
-[its own privacy policy](https://torwache.com/privacy).
+[its own privacy policy](https://www.torwache.com/privacy).
 
 <h2 id="extension">The torwache browser extension</h2>
 
 The Chrome Web Store privacy-policy link points to
-[this section as published on torwache.com](https://torwache.com/privacy/#extension). The extension
+[this section as published on torwache.com](https://www.torwache.com/privacy#extension). The extension
 works locally and does not contain analytics, advertising, user accounts, behavioural tracking, or
 remotely hosted code. It loads no remote assets, makes no background network requests, and does not
 send blocklist or navigation data to the developer or any third party. Its Website, Source, and

@@ -10,7 +10,7 @@ export default defineConfig({
     description:
       'A dead-simple website blocker for Chrome. Block distracting sites locally—no account, cloud sync, analytics, or telemetry.',
     minimum_chrome_version: '123',
-    homepage_url: 'https://torwache.com/',
+    homepage_url: 'https://www.torwache.com/',
     content_security_policy: {
       extension_pages: "script-src 'self'; object-src 'self'",
     },
