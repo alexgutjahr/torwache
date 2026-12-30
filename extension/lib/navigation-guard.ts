@@ -1,4 +1,3 @@
-import { isBlockedPage } from './blocked-page';
 import { hostOf } from './domains';
 
 export interface Navigation {
@@ -12,23 +11,19 @@ export interface NavigationEnd extends Navigation {
   error?: string;
 }
 
-/** Where a tab is headed, or where it turned out to be. */
-interface Visit {
-  host: string | null;
-  replaced: boolean;
-}
-
-/** What a tab shows, which can be Chrome's error page. */
+/** What a tab shows. */
 interface Page {
   documentId: string;
   host: string | null;
-  checked: boolean;
+  /** Chrome shows its error page instead of the site. */
+  failed: boolean;
 }
 
 interface Tab {
-  /** Navigations that have begun and not ended. */
+  /** Navigations that have begun and not ended, those to the blocked page included. */
   underway: number;
-  visit?: Visit;
+  /** Where the newest of them is headed. A slow check compares it to notice that it is outdated. */
+  newest?: { host: string | null };
   page?: Page;
 }
 
@@ -37,13 +32,15 @@ interface GuardDependencies {
   showBlockedPage: (tabId: number, host: string) => Promise<unknown>;
 }
 
-const BLOCKED_PAGE_ARRIVAL_MS = 250;
+const FIRST_PAUSE_MS = 250;
+/** How long a blocked site may stay open because something else is still loading. */
+const PATIENCE_MS = 1000;
 
 /**
- * Follows the latest top-level navigation per tab so a slow storage read for
- * navigation A cannot redirect navigation B. Only the hostname survives
- * synchronously; paths, queries, fragments, and credentials are never retained
- * across a wait.
+ * Replaces every blocked site that a tab navigates to with the blocked page. The
+ * user can have changed their mind in the meantime, so the guard counts what is
+ * underway and only replaces a page at once if nothing newer can still do that.
+ * Paths, queries, fragments, and credentials are never retained across a wait.
  */
 export function createNavigationGuard({ isBlocked, showBlockedPage }: GuardDependencies) {
   const tabs = new Map<number, Tab>();
@@ -56,14 +53,21 @@ export function createNavigationGuard({ isBlocked, showBlockedPage }: GuardDepen
 
   async function begin(navigation: Navigation): Promise<void> {
     if (!isTopLevel(navigation)) return;
-    tabOf(navigation.tabId).underway++;
-    await check(navigation.tabId, hostOf(navigation.url));
+    const { tabId, url } = navigation;
+    const host = hostOf(url);
+    const tab = tabOf(tabId);
+    const visit = { host };
+    tab.underway++;
+    tab.newest = visit;
+
+    if (host && (await isBlocked(host)) && tabs.get(tabId)?.newest === visit) {
+      await requestBlockedPage(tab, tabId, host);
+    }
   }
 
   /**
-   * Compares the page a tab ends on with the visit that was checked. Chrome does
-   * not announce a server redirect as a navigation of its own, so this is the
-   * first sight of a host that another one redirected to.
+   * Chrome does not announce a server redirect as a navigation of its own, so the
+   * page it brings is the first sight of a host that another one redirected to.
    */
   async function end(navigation: NavigationEnd): Promise<void> {
     if (!isTopLevel(navigation)) return;
@@ -73,44 +77,47 @@ export function createNavigationGuard({ isBlocked, showBlockedPage }: GuardDepen
     // The open page is aborted, too, when it stops loading. That ends no navigation.
     if (aborted && documentId === tab.page?.documentId) return;
 
-    // Chrome never announces the blocked page, so its end does not count.
-    if (!isBlockedPage(url)) tab.underway = Math.max(tab.underway - 1, 0);
-    if (!aborted) {
-      tab.page = { documentId, host: hostOf(url), checked: false };
-      // The newest navigation got where it was headed, which ends all others.
-      if (tab.page.host === tab.visit?.host) tab.underway = 0;
-    }
-    // A navigation can bring its page although a newer one has begun. That page
-    // only stays if the newer one, a download for example, brings none.
-    const { page, visit } = tab;
-    if (tab.underway > 0 || !page || page.checked) return;
+    tab.underway = Math.max(tab.underway - 1, 0);
+    if (aborted) return;
 
-    page.checked = true;
-    if (visit?.replaced && page.host) await ensureReplaced(tabId, visit);
-    else if (visit?.host !== page.host) await check(tabId, page.host);
+    const page = { documentId, host: hostOf(url), failed: error !== undefined };
+    // The newest navigation got where it was headed, so nothing else is underway. That
+    // corrects the count, because Chrome sometimes reports a cancelled navigation as
+    // if only the open page had stopped loading.
+    if (page.host === tab.newest?.host) tab.underway = 0;
+    tab.page = page;
+    await replaceIfBlocked(tab, tabId, page);
   }
 
-  async function check(tabId: number, host: string | null): Promise<void> {
-    const visit: Visit = { host, replaced: false };
-    tabOf(tabId).visit = visit;
-    if (!host || !(await isBlocked(host)) || !isLatest(tabId, visit)) return;
+  /**
+   * Looks again until the page is gone, because any navigation can cancel the
+   * blocked page and then bring nothing itself. The pauses grow to leave a slow
+   * blocked page the time to arrive.
+   */
+  async function replaceIfBlocked(tab: Tab, tabId: number, page: Page): Promise<void> {
+    const { host, failed } = page;
+    const arrival = Date.now();
+    let pause = FIRST_PAUSE_MS;
+    while (host && (await isBlocked(host)) && tabs.get(tabId)?.page === page) {
+      // What is still underway normally replaces this page. Chrome's error page can
+      // wait for that, a blocked site only for a moment.
+      const isOverdue = !failed && Date.now() - arrival > PATIENCE_MS;
+      if (tab.underway === 0 || isOverdue) await requestBlockedPage(tab, tabId, host);
+      await new Promise((resolve) => setTimeout(resolve, pause));
+      pause *= 2;
+    }
+  }
 
-    visit.replaced = true;
+  /** Counts the blocked page as well, because Chrome reports its end, but not its beginning. */
+  async function requestBlockedPage(tab: Tab, tabId: number, host: string): Promise<void> {
+    tab.underway++;
+    tab.newest = { host: null };
     try {
       await showBlockedPage(tabId, host);
     } catch {
-      // The tab closed or navigated again after the final check.
+      // Chrome refused, for example because the tab closed, so nothing began.
+      tab.underway--;
     }
-  }
-
-  /** The blocked page can lose to the navigation it was sent to replace. */
-  async function ensureReplaced(tabId: number, visit: Visit): Promise<void> {
-    await new Promise((resolve) => setTimeout(resolve, BLOCKED_PAGE_ARRIVAL_MS));
-    if (isLatest(tabId, visit)) await check(tabId, visit.host);
-  }
-
-  function isLatest(tabId: number, visit: Visit): boolean {
-    return tabs.get(tabId)?.visit === visit;
   }
 
   return {
