@@ -38,6 +38,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 - The blocked page no longer runs into an error while the stored blocklist is damaged.
 - Assistive technology announces the button that resets a damaged blocklist by its visible text.
 - The packaged stylesheet no longer depends on words in unrelated files of the repository.
+- The privacy policy names the data protection authority of Brandenburg, which is the responsible
+  one, instead of the one of Berlin.
 
 ### Removed
 
