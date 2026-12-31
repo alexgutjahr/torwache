@@ -74,7 +74,7 @@ based on legitimate interests (Art. 21). Write to
 [privacy@torwache.com](mailto:privacy@torwache.com).
 
 You may also complain to a supervisory authority (Art. 77 GDPR). For this controller that is the
-Berlin Commissioner for Data Protection and Freedom of Information.
+Landesbeauftragte für den Datenschutz und für das Recht auf Akteneinsicht Brandenburg.
 
 The extension does not use automated decision-making or profiling.
 
